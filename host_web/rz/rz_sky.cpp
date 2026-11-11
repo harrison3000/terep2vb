@@ -21,6 +21,9 @@ bool createSky(RzContext* ctx) {
     s.light   = glGetUniformLocation(s.program, "uLight");
     s.color   = glGetUniformLocation(s.program, "uColor");
     s.time    = glGetUniformLocation(s.program, "uTime");
+    s.day     = glGetUniformLocation(s.program, "uDay");
+    s.moonSide = glGetUniformLocation(s.program, "uMoonSide");
+    s.moonTop  = glGetUniformLocation(s.program, "uMoonTop");
     glGenVertexArrays(1, &ctx->skyVao);           // no attributes: the corners come from gl_VertexID
     return glGetError() == GL_NO_ERROR;
 }
@@ -42,6 +45,17 @@ void drawSky(const RzContext* ctx) {
     glUniform3f(s.light, l.x, l.y, l.z);
     glUniform3f(s.color, ctx->backgroundR, ctx->backgroundG, ctx->backgroundB);
     glUniform1f(s.time, ctx->frameTime / 60.0f);
+    // Day or night: the background colour's luminance (it only changes with the
+    // atlas or rzSetBackgroundColor; cheap enough to work out each frame here)
+    const float luma = 0.299f * ctx->backgroundR + 0.587f * ctx->backgroundG + 0.114f * ctx->backgroundB;
+    glUniform1i(s.day, luma >= 0.45f ? 1 : 0);
+    // The moon's axes: across the light's direction, one level, one up
+    Vec3 side = cross(l, Vec3{ 0.0f, 1.0f, 0.0f });
+    const float len = sqrtf(dot(side, side));
+    side = { side.x / len, side.y / len, side.z / len };
+    const Vec3 top = cross(side, l);
+    glUniform3f(s.moonSide, side.x, side.y, side.z);
+    glUniform3f(s.moonTop, top.x, top.y, top.z);
     glDisable(GL_DEPTH_TEST);
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);

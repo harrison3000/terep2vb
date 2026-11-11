@@ -601,6 +601,8 @@ uniform vec3  uRight, uUp, uForward;      // the camera (world, y up)
 uniform vec3  uFocal;                     // focalX, focalY
 uniform vec3  uLight;                     // direction to the light
 uniform vec3  uColor;                     // background colour
+uniform int   uDay;                       // 1: light background (sun), 0: dark (moon)
+uniform vec3  uMoonSide, uMoonTop;        // the moon's axes on the sky (across the light's direction)
 uniform float uTime;                      // seconds
 out vec4 fragColor;
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -612,18 +614,15 @@ float noise(vec2 p) {
 void main() {
     vec3 dir = normalize(uForward + uRight * (vNdc.x / uFocal.x) + uUp * (vNdc.y / uFocal.y));
     vec3 color = uColor;
-    float day = step(0.45, dot(uColor, vec3(0.299, 0.587, 0.114)));   // light background: day
 
     // sun: a glare (no disc); moon: 32 x 32 pixels, pale, with craters,
     // 70% lit (waxing gibbous: the terminator is a half ellipse)
     float d = max(dot(dir, uLight), 0.0);
-    if (day > 0.5) {
+    if (uDay != 0) {
         float glare = pow(d, 6.0) * 0.18 + pow(d, 60.0) * 0.45 + pow(d, 800.0) * 1.2;
         color = mix(color, vec3(1.0, 0.97, 0.88), clamp(glare, 0.0, 1.0));
     } else if (d > 0.9) {
-        vec3 side = normalize(cross(uLight, vec3(0.0, 1.0, 0.0)));
-        vec3 top = cross(side, uLight);
-        vec2 m = vec2(dot(dir, side), dot(dir, top)) / 0.05;   // the moon's radius: 0.05 rad
+        vec2 m = vec2(dot(dir, uMoonSide), dot(dir, uMoonTop)) / 0.05;   // the moon's radius: 0.05 rad
         vec2 cell = floor(m * 16.0);                           // 32 x 32 on the disc
         vec2 q = (cell + 0.5) / 16.0;
         if (length(q) < 1.0) {
@@ -640,8 +639,8 @@ void main() {
         uv = floor(uv * 12.0) / 12.0;
         float n = noise(uv) * 0.6 + noise(uv * 2.1 + 7.0) * 0.3 + noise(uv * 4.3 + 13.0) * 0.1;
         float cloud = smoothstep(0.55, 0.8, n) * smoothstep(0.03, 0.3, dir.y);
-        vec3 tint = day > 0.5 ? vec3(1.0) : uColor + vec3(0.12);
-        color = mix(color, tint, cloud * (day > 0.5 ? 0.45 : 0.35));
+        vec3 tint = uDay != 0 ? vec3(1.0) : uColor + vec3(0.12);
+        color = mix(color, tint, cloud * (uDay != 0 ? 0.45 : 0.35));
     }
     fragColor = vec4(color, 0.0);
 }

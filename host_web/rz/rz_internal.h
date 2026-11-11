@@ -453,6 +453,7 @@ struct GlassProgram {
 struct SkyProgram {
     GLuint program = 0;
     GLint  right = -1, up = -1, forward = -1, focal = -1, light = -1, color = -1, time = -1;
+    GLint  day = -1, moonSide = -1, moonTop = -1;
 };
 
 struct WallProgram {
