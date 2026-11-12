@@ -128,7 +128,7 @@ function hitGround(heights, eye, dir, reach = 200) {
 //   and a white rim at the edge;
 //   in a race, a cylinder over the next checkpoints (and a lower one over
 //   those after them): translucent, fading upwards, stripes going up, and
-//   puffs of smoke rising around its foot;
+//   puffs of vapour around its foot, as from dry ice: from a little up, sinking and spreading out;
 //   and floating in the next ones an arrow standing on its edge (turned 90
 //   degrees around where it points), pointing to the ones after, or,
 //   before a fork, a question mark facing the camera; on the last of the
@@ -153,6 +153,7 @@ uniform mat4 uViewProj;
 uniform int   uKind;
 uniform vec3  uShift;                       // tiles (the arrow's and the question mark's bobbing)
 uniform float uSize;                        // the question mark's half size, tiles
+uniform vec3  uCenter;                      // smoke: the checkpoint's centre (world)
 uniform float uTime;
 uniform vec3  uRight, uUp;                  // the camera's (billboards)
 out vec2 vLocal;
@@ -164,10 +165,15 @@ void main() {
     vFade = aSeed;
     if (uKind == 3 || uKind == 5) {
         vWorld += (uRight * aLocal.x + uUp * aLocal.y) * uSize;
-    } else if (uKind == 4) {                // rises, grows and drifts, again and again
-        float t = fract(uTime * 0.35 + aSeed);
-        float size = 0.35 + 0.6 * t;
-        vWorld += vec3(sin(aSeed * 40.0 + uTime) * 0.15 * t, 1.6 * t + 0.1, cos(aSeed * 57.0 + uTime) * 0.15 * t)
+    } else if (uKind == 4) {                // dry ice vapour: from a little up, sinks, spreads out
+        float t = fract(uTime * 0.3 + aSeed);
+        vec2 out2 = vWorld.xz - uCenter.xz;         // outwards from the checkpoint's centre
+        out2 = length(out2) > 1e-4 ? normalize(out2) : vec2(1.0, 0.0);
+        float fall = smoothstep(0.0, 0.45, t);      // down to the ground in the first half...
+        float h = mix(1.2, 0.12, fall);
+        float r = 0.15 * t + 1.4 * smoothstep(0.25, 1.0, t);   // ...then away along it
+        float size = 0.3 + 0.8 * t;
+        vWorld += vec3(out2.x * r + sin(aSeed * 40.0 + uTime) * 0.08, h, out2.y * r + cos(aSeed * 57.0 + uTime) * 0.08)
                 + (uRight * aLocal.x + uUp * aLocal.y) * size;
         vFade = t;
     }
@@ -253,7 +259,7 @@ void main() {
     } else {
         float r = length(vLocal);
         float n = noise(vLocal * 2.5 + vec2(vFade * 3.0, vWorld.x * 7.0));
-        color = mix(vec3(0.85), uColor, 0.15);
+        color = mix(vec3(0.88, 0.92, 1.0), uColor, 0.1);    // a cold white
         alpha = (1.0 - smoothstep(0.2, 1.0, r)) * (0.4 + 0.6 * n) * sin(3.14159 * vFade) * 0.45;
     }
     alpha *= uAlpha;
@@ -365,7 +371,7 @@ class Markers {
         if (!gl.getProgramParameter(p, gl.LINK_STATUS))
             throw new Error('checkpoint shader: ' + gl.getProgramInfoLog(p));
         this.u = {};
-        for (const name of ['uViewProj', 'uShift', 'uSize', 'uRight', 'uUp', 'uKind', 'uRadius', 'uHeight', 'uTime',
+        for (const name of ['uViewProj', 'uShift', 'uSize', 'uCenter', 'uRight', 'uUp', 'uKind', 'uRadius', 'uHeight', 'uTime',
                             'uColor', 'uAlpha', 'uQuestion', 'uFogOn', 'uFogStart', 'uFogEnd', 'uFogOrigin', 'uFogColor'])
             this.u[name] = gl.getUniformLocation(p, name);
         this.question = questionTexture(gl);
@@ -508,6 +514,7 @@ class Markers {
             gl.uniform3fv(u.uShift, s.kind === KIND_ARROW ? s.along.map((v) => v * bob)
                                   : s.kind === KIND_QUESTION ? [0, bob, 0] : [0, 0, 0]);
             gl.uniform1f(u.uSize, s.kind === KIND_FLAG ? FLAG_SIZE : QUESTION_SIZE);
+            gl.uniform3f(u.uCenter, s.x ?? 0, 0, s.y ?? 0);
             gl.uniform3fv(u.uColor, style.color);
             gl.uniform1f(u.uAlpha, style.alpha);
             gl.drawArrays(gl.TRIANGLES, s.first, s.count);
