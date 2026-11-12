@@ -140,6 +140,14 @@ float shadowTerm() {
 }
 #endif
 
+// More vivid colours: the saturation pushed up around the pixel's luminance
+// (kept in 0..1)
+const float kSaturation = 1.3;
+vec3 vivid(vec3 c) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    return clamp(mix(vec3(l), c, kSaturation), 0.0, 1.0);
+}
+
 // Fog factor (0 clear, 1 only fog)
 float fogFactor() {
     if (uFogOn == 0) return 0.0;
@@ -160,7 +168,7 @@ void main() {
     float light = mix(min(uShadowLight, base), base, lit);
     vec3 color;
     if (uTextured == 0) {
-        color = vColor * light;                             // vColor is the base colour already, no light
+        color = vivid(vColor * light);                      // vColor is the base colour already, no light
         fragColor = vec4(mix(color, uFogColor, fog), 0.0);
         return;
     }
@@ -168,7 +176,7 @@ void main() {
     vec4 tex = textureGrad(uAtlas, uvw, dUVx, dUVy);         // nearest in the level, linear between levels
     if (tex.a < 0.5) discard;                                // the PCX's index 255: transparent
     vec3 texel = tex.rgb;
-    color = texel * mix(1.0, vLight, uShading) * mix(uShadowDim, 1.0, lit);
+    color = vivid(texel * mix(1.0, vLight, uShading) * mix(uShadowDim, 1.0, lit));
     fragColor = vec4(mix(color, uFogColor, fog), 0.0);
 }
 `,
@@ -350,6 +358,14 @@ float shadowTerm() {
 }
 #endif
 
+// More vivid colours: the saturation pushed up around the pixel's luminance
+// (kept in 0..1)
+const float kSaturation = 1.3;
+vec3 vivid(vec3 c) {
+    float l = dot(c, vec3(0.299, 0.587, 0.114));
+    return clamp(mix(vec3(l), c, kSaturation), 0.0, 1.0);
+}
+
 // Fog factor (0 clear, 1 only fog)
 float fogFactor() {
     if (uFogOn == 0) return 0.0;
@@ -390,7 +406,7 @@ void main() {
         texel = vColor.rgb;                                  // solid colour: the same light as the texel's
     }
     float lit = shadowTerm() * smoothstep(0.0, uShadowTerminator, vNdotL);
-    vec3 color = decals(texel * mix(min(uShadowLight, vLight), vLight, lit));
+    vec3 color = decals(vivid(texel * mix(min(uShadowLight, vLight), vLight, lit)));
     fragColor = vec4(mix(color, uFogColor, fog), 0.0);
 }
 `,

@@ -196,9 +196,9 @@ constexpr int32_t kMaxObjectIndices     = 3072;
 constexpr int32_t kObjectIndicesOffset  = kMaxObjectVertices * 16;              // bytes
 constexpr int32_t kObjectDataSize       = kObjectIndicesOffset + kMaxObjectIndices * 4;
 constexpr GLuint  kObjectDataBinding    = 0;      // the block's binding point
-constexpr float   kShadowTexturedDim  = 0.48f;  // textured ground in the shadow (was 0.6; 20 % darker)
-constexpr float   kShadowLight        = kAmbient * 0.8f;   // light in the shadow (flat colours and objects):
-                                                         // 20 % below the ambient
+constexpr float   kShadowTexturedDim  = 0.36f;  // textured ground in the shadow (was 0.6, then 0.48)
+constexpr float   kShadowLight        = kAmbient * 0.6f;   // light in the shadow (flat colours and objects):
+                                                         // 40 % below the ambient
 constexpr float   kShadowOffsetFactor = 2.0f;   // glPolygonOffset in the depth pass
 constexpr float   kShadowOffsetUnits  = 4.0f;
 constexpr float   kShadowNormalOffset = 1.5f;   // normal offset when reading, in texels of the map
