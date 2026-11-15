@@ -216,6 +216,7 @@ void destroyRenderer(RzContext* ctx) {
     if (ctx->objectDepthProgram.program) glDeleteProgram(ctx->objectDepthProgram.program);
     destroyShadowMaps(ctx);
     destroyBorder(ctx);
+    destroyTerrainDepth(ctx);
     if (ctx->glassProgram.program) glDeleteProgram(ctx->glassProgram.program);
     destroySprites(ctx);
     destroySky(ctx);

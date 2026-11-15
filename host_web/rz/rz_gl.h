@@ -41,6 +41,7 @@ constexpr GLenum GL_ONE_MINUS_SRC_ALPHA     = 0x0303;
 constexpr GLenum GL_BYTE                    = 0x1400;
 constexpr GLenum GL_UNSIGNED_BYTE           = 0x1401;
 constexpr GLenum GL_INT                     = 0x1404;
+constexpr GLenum GL_UNSIGNED_SHORT          = 0x1403;
 constexpr GLenum GL_UNSIGNED_INT            = 0x1405;
 constexpr GLenum GL_FLOAT                   = 0x1406;
 constexpr GLenum GL_INT_2_10_10_10_REV      = 0x8D9F;
@@ -69,6 +70,7 @@ constexpr GLenum GL_TEXTURE0                = 0x84C0;
 constexpr GLenum GL_COLOR_BUFFER_BIT        = 0x00004000;
 constexpr GLenum GL_DEPTH_BUFFER_BIT        = 0x00000100;
 constexpr GLenum GL_ARRAY_BUFFER            = 0x8892;
+constexpr GLenum GL_ELEMENT_ARRAY_BUFFER    = 0x8893;
 constexpr GLenum GL_UNIFORM_BUFFER          = 0x8A11;
 constexpr GLenum GL_STATIC_DRAW             = 0x88E4;
 constexpr GLenum GL_DYNAMIC_DRAW            = 0x88E8;
@@ -166,6 +168,7 @@ RZ_GL(glVertexAttribI4i)      void glVertexAttribI4i(GLuint index, GLint x, GLin
 RZ_GL(glVertexAttrib4f)       void glVertexAttrib4f(GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
 RZ_GL(glEnableVertexAttribArray) void glEnableVertexAttribArray(GLuint index);
 RZ_GL(glDrawArrays)         void glDrawArrays(GLenum mode, GLint first, GLsizei count);
+RZ_GL(glDrawElements)       void glDrawElements(GLenum mode, GLsizei count, GLenum type, const void* offset);
 RZ_GL(glDrawArraysInstanced) void glDrawArraysInstanced(GLenum mode, GLint first, GLsizei count,
                                                         GLsizei instances);
 RZ_GL(glVertexAttribDivisor) void glVertexAttribDivisor(GLuint index, GLuint divisor);

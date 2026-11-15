@@ -401,7 +401,9 @@ float extendedGroundHeight(const RzContext* ctx, float x, float z) {
 // Continuation, in the regions (0 north, 1 east, 2 south, 3 west) that fall
 // within matrix (projection · view); withFog: also only those that start before
 // the end of the fog (in the middle of the map, none). Program and uniforms already set.
-void drawSkirt(const RzContext* ctx, const Mat4& matrix, bool withFog) {
+// ground: what of the ground matters (a shadow map's: the regions' boxes are too
+// big for the planes' test to leave them out of a slanted box).
+void drawSkirt(const RzContext* ctx, const Mat4& matrix, bool withFog, const float* ground) {
     if (ctx->skirtVertexCount == 0) return;
     const float cs = ctx->cellSize;
     const float lo = float(-kSkirtExtent) * cs, hi = float(kQuadsPerSide + kSkirtExtent) * cs;
@@ -415,6 +417,8 @@ void drawSkirt(const RzContext* ctx, const Mat4& matrix, bool withFog) {
     glBindVertexArray(ctx->skirtVao);
     for (int32_t i = 0; i < 4; ++i) {
         if (ctx->skirtCount[i] == 0 || !boxInFrustum(f, box[i][0], box[i][1])) continue;
+        if (ground && (box[i][0].x > ground[2] || box[i][1].x < ground[0] ||
+                       box[i][0].z > ground[3] || box[i][1].z < ground[1])) continue;
         if (withFog) {                               // horizontally
             const float dx = fmaxf(fmaxf(box[i][0].x - o.x, 0.0f), o.x - box[i][1].x);
             const float dz = fmaxf(fmaxf(box[i][0].z - o.z, 0.0f), o.z - box[i][1].z);

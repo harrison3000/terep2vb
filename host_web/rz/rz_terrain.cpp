@@ -284,7 +284,150 @@ void uploadAll(RzContext* ctx) {
 
 constexpr int32_t kLastQuad = kQuadsPerSide - 1;   // 254
 
+// The shadow maps' terrain: the same triangles as the mesh above, but a vertex per
+// point of the grid (the position only, 12 bytes) and indices, in the same chunks:
+// a sixth of the vertices to transform. Level 1 has a vertex every 2 points (and
+// the last one), a quarter of the triangles. So that it never comes above the real
+// ground (it would shade it), a vertex comes down by how much the straight line to
+// the next vertex passes above the point skipped between them: slopes and crests
+// stay as they are, only the hollows that fall between two vertices lower them.
+int32_t depthAxis(int32_t lod) { return (kQuadsPerSide + (1 << lod) - 1) / (1 << lod) + 1; }   // vertices per side: 256, 129
+int32_t depthCoord(int32_t lod, int32_t i) {                      // the grid's point of vertex i of an axis
+    const int32_t g = i << lod;
+    return g < kQuadsPerSide ? g : kQuadsPerSide;
+}
+
+void depthVertex(const RzContext* ctx, int32_t lod, int32_t gc, int32_t gr, float* out) {
+    const uint8_t* h = ctx->heights.data();
+    const float own = float(h[gr * kGridSize + gc]);
+    float height = own;
+    if (lod > 0) {
+        const int32_t last = kQuadsPerSide & ~1;                  // the last point that has a vertex 2 further back
+        for (int32_t dz = -1; dz <= 1; ++dz) {
+            for (int32_t dx = -1; dx <= 1; ++dx) {
+                if ((dx == 0 && dz == 0) || dx * dz > 0) continue;   // the quads' diagonal is the one of 2 and 3
+                const int32_t oc = gc + 2 * dx, orow = gr + 2 * dz;  // the vertex on the other side
+                if (dx != 0 && ((gc & 1) || oc < 0 || oc > last)) continue;
+                if (dz != 0 && ((gr & 1) || orow < 0 || orow > last)) continue;
+                const float middle = float(h[(gr + dz) * kGridSize + gc + dx]);
+                const float line = (own + float(h[orow * kGridSize + oc])) * 0.5f;
+                if (line > middle) height = std::min(height, own - (line - middle));
+            }
+        }
+    }
+    out[0] = float(gc) * ctx->cellSize;
+    out[1] = height * ctx->heightScale;
+    out[2] = float(gr) * ctx->cellSize;
+}
+
+// All of them (loading)
+void buildDepthMeshes(RzContext* ctx) {
+    std::vector<float> positions;
+    std::vector<uint16_t> indices;
+    for (int32_t lod = 0; lod < kDepthLods; ++lod) {
+        const int32_t n = depthAxis(lod);
+        positions.resize(size_t(n) * size_t(n) * 3);
+        for (int32_t iz = 0; iz < n; ++iz)
+            for (int32_t ix = 0; ix < n; ++ix)
+                depthVertex(ctx, lod, depthCoord(lod, ix), depthCoord(lod, iz), &positions[size_t(iz * n + ix) * 3]);
+        indices.clear();
+        for (int32_t cz = 0; cz < kChunksPerSide; ++cz) {
+            for (int32_t cx = 0; cx < kChunksPerSide; ++cx) {
+                const int32_t chunk = cz * kChunksPerSide + cx;
+                ctx->depthFirst[lod][chunk] = int32_t(indices.size());
+                // the chunk's vertices on each axis: from its first point to its last
+                const int32_t x0 = (cx * kChunkQuads) >> lod, z0 = (cz * kChunkQuads) >> lod;
+                const int32_t x1 = (cx * kChunkQuads + chunkWidth(cx) + (1 << lod) - 1) >> lod;
+                const int32_t z1 = (cz * kChunkQuads + chunkWidth(cz) + (1 << lod) - 1) >> lod;
+                for (int32_t iz = z0; iz < z1; ++iz) {
+                    for (int32_t ix = x0; ix < x1; ++ix) {      // the mesh's diagonal: A = 1 3 2, B = 2 3 4
+                        const uint16_t p1 = uint16_t(iz * n + ix), p2 = uint16_t(p1 + 1);
+                        const uint16_t p3 = uint16_t(p1 + n), p4 = uint16_t(p3 + 1);
+                        const uint16_t quad[6] = { p1, p3, p2, p2, p3, p4 };
+                        indices.insert(indices.end(), quad, quad + 6);
+                    }
+                }
+                ctx->depthCount[lod][chunk] = int32_t(indices.size()) - ctx->depthFirst[lod][chunk];
+            }
+        }
+        if (!ctx->depthVao[lod]) {
+            glGenVertexArrays(1, &ctx->depthVao[lod]);
+            glGenBuffers(1, &ctx->depthVbo[lod]);
+            glGenBuffers(1, &ctx->depthIbo[lod]);
+        }
+        glBindVertexArray(ctx->depthVao[lod]);
+        glBindBuffer(GL_ARRAY_BUFFER, ctx->depthVbo[lod]);
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(positions.size() * sizeof(float)), positions.data(), GL_STATIC_DRAW);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), reinterpret_cast<void*>(0));
+        glEnableVertexAttribArray(0);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ctx->depthIbo[lod]);      // stays with the VAO
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(indices.size() * sizeof(uint16_t)), indices.data(),
+                     GL_STATIC_DRAW);
+    }
+    glBindVertexArray(0);
+}
+
+// The height of the grid's point (gc, gr) changed (rzUpdateTerrain): the vertices
+// that take it, in each level (in level 1, also the ones up to 2 points away)
+void updateDepthVertices(RzContext* ctx, int32_t gc, int32_t gr) {
+    for (int32_t lod = 0; lod < kDepthLods; ++lod) {
+        const int32_t n = depthAxis(lod), reach = lod > 0 ? 2 : 0;
+        glBindBuffer(GL_ARRAY_BUFFER, ctx->depthVbo[lod]);
+        for (int32_t r = gr - reach; r <= gr + reach; ++r) {
+            for (int32_t c = gc - reach; c <= gc + reach; ++c) {
+                if (r < 0 || c < 0 || r >= kGridSize || c >= kGridSize) continue;
+                const int32_t ix = (c + (1 << lod) - 1) >> lod, iz = (r + (1 << lod) - 1) >> lod;
+                if (depthCoord(lod, ix) != c || depthCoord(lod, iz) != r) continue;   // not a vertex of this level
+                float p[3];
+                depthVertex(ctx, lod, c, r, p);
+                glBufferSubData(GL_ARRAY_BUFFER, GLintptr(size_t(iz * n + ix) * sizeof(p)), GLsizeiptr(sizeof(p)), p);
+            }
+        }
+    }
+}
+
 } // namespace
+
+void destroyTerrainDepth(RzContext* ctx) {
+    for (int32_t lod = 0; lod < kDepthLods; ++lod) {
+        if (ctx->depthVao[lod]) glDeleteVertexArrays(1, &ctx->depthVao[lod]);
+        if (ctx->depthVbo[lod]) glDeleteBuffers(1, &ctx->depthVbo[lod]);
+        if (ctx->depthIbo[lod]) glDeleteBuffers(1, &ctx->depthIbo[lod]);
+        ctx->depthVao[lod] = ctx->depthVbo[lod] = ctx->depthIbo[lod] = 0;
+    }
+}
+
+// The terrain in a shadow map (matrix: the map's): the chunks that fall in it, at a level
+// of detail. The depth program in use (uModel: identity).
+void drawTerrainDepth(const RzContext* ctx, const Mat4& matrix, int32_t lod) {
+    const Frustum f = frustumOf(matrix);
+    const float cs = ctx->cellSize;
+    glBindVertexArray(ctx->depthVao[lod]);
+    int32_t runFirst = 0, runCount = 0;          // chunks one after the other in the indices: a single draw
+    for (int32_t cz = 0; cz < kChunksPerSide; ++cz) {
+        for (int32_t cx = 0; cx < kChunksPerSide; ++cx) {
+            const int32_t chunk = cz * kChunksPerSide + cx;
+            const RzContext::TerrainChunk& k = ctx->terrainChunks[chunk];
+            const Vec3 lo = { float(cx * kChunkQuads) * cs, k.yMin, float(cz * kChunkQuads) * cs };
+            const Vec3 hi = { float(cx * kChunkQuads + chunkWidth(cx)) * cs, k.yMax,
+                              float(cz * kChunkQuads + chunkWidth(cz)) * cs };
+            if (!boxInFrustum(f, lo, hi)) continue;
+            const int32_t first = ctx->depthFirst[lod][chunk], count = ctx->depthCount[lod][chunk];
+            if (runCount > 0 && runFirst + runCount == first) {
+                runCount += count;
+                continue;
+            }
+            if (runCount > 0)
+                glDrawElements(GL_TRIANGLES, runCount, GL_UNSIGNED_SHORT,
+                               reinterpret_cast<void*>(size_t(runFirst) * sizeof(uint16_t)));
+            runFirst = first;
+            runCount = count;
+        }
+    }
+    if (runCount > 0)
+        glDrawElements(GL_TRIANGLES, runCount, GL_UNSIGNED_SHORT,
+                       reinterpret_cast<void*>(size_t(runFirst) * sizeof(uint16_t)));
+}
 
 // The whole mesh + border; the whole terrain's shadow map redone.
 // rzSetHeightmap and rzSetTerrainScale (loading).
@@ -295,6 +438,7 @@ bool buildTerrainMesh(RzContext* ctx) {
         for (int32_t cx = 0; cx < kChunksPerSide; ++cx) chunkBounds(ctx, cx, cz);
     buildQuads(ctx, 0, 0, kLastQuad, kLastQuad);
     uploadAll(ctx);
+    buildDepthMeshes(ctx);
     buildBorder(ctx);                        // continuation and wall depend on the heights/blocks
     markTerrainShadowAll(ctx);
     return glGetError() == GL_NO_ERROR;
@@ -340,6 +484,7 @@ bool updateTerrain(RzContext* ctx) {
             const int32_t gc = i % kGridSize, gr = i / kGridSize;
             h[i] = src[i];
             setExtendedHeight(ctx, gc, gr, float(src[i]));
+            updateDepthVertices(ctx, gc, gr);
             refreshQuads(gc - 1, gr - 1, gc, gr);
             // height range of the point's chunks (up to 4, on the split)
             for (int32_t cz = (gr - 1) / kChunkQuads; cz <= gr / kChunkQuads; ++cz)

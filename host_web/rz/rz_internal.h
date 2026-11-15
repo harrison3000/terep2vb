@@ -27,6 +27,11 @@ constexpr int32_t kPaletteSize   = 766;                         // sum of 3 heig
 constexpr int32_t kChunkQuads    = 16;
 constexpr int32_t kChunksPerSide = (kQuadsPerSide + kChunkQuads - 1) / kChunkQuads;   // 16 (the last one with 15)
 constexpr int32_t kChunkCount    = kChunksPerSide * kChunksPerSide;
+// The terrain in the shadow maps (rz_terrain.cpp, drawTerrainDepth): its own meshes, positions
+// only and indexed, in levels of detail; level L has a vertex every 2^L of the grid
+constexpr int32_t kDepthLods     = 2;
+constexpr int32_t kShadowLodNear = 0;   // cascades 0 and 1 (and the only one of the lighter qualities)
+constexpr int32_t kShadowLodFar  = 1;   // cascade 2, and the overview's whole terrain
 
 // Default background colour (before rzSetBackgroundColor + rzLoadTileAtlas), already in float
 constexpr float kBackgroundR = 32.0f / 255.0f;
@@ -318,8 +323,8 @@ struct GlassVertex {
 static_assert(sizeof(GlassVertex) == 28);
 
 // Wheels (rz_wheels.cpp): tyres, a solid of revolution with rounded shoulders
-constexpr int32_t  kWheelSegments      = 24;        // sides of the ring
-constexpr int32_t  kWheelShoulderSteps = 3;         // steps that round each shoulder of the tyre
+constexpr int32_t  kWheelSegments      = 12;        // sides of the ring
+constexpr int32_t  kWheelShoulderSteps = 2;         // steps that round each shoulder of the tyre
 constexpr float    kWheelWidth    = 0.4f;           // width = 0.4 x diameter (12:30)
 constexpr uint32_t kWheelColor    = 0x001C1C1Cu;    // nearly black (so the light still shows)
 // Shell of fixed colour: shoulder (x2, with steps) + tread (x1) + the wall of
@@ -585,6 +590,10 @@ struct RzContext {
         float   yMin = 0.0f, yMax = 0.0f;
     };
     TerrainChunk terrainChunks[rz::kChunkCount];    // row-major, chunk (x, z) at z · kChunksPerSide + x
+    // The shadow maps' terrain, per level of detail: positions, and indices in chunks
+    rz::GLuint depthVao[rz::kDepthLods] = {}, depthVbo[rz::kDepthLods] = {}, depthIbo[rz::kDepthLods] = {};
+    int32_t    depthFirst[rz::kDepthLods][rz::kChunkCount] = {};   // each chunk's indices: the first, how many
+    int32_t    depthCount[rz::kDepthLods][rz::kChunkCount] = {};
     const uint8_t* heightSource = nullptr;  // the host's buffers (rzSetHeightmap/rzSetTileMap),
     const uint8_t* tileSource   = nullptr;  // read again by rzUpdateTerrain
     bool hasTerrain() const { return !heights.empty(); }
@@ -695,6 +704,8 @@ bool updateTerrain(RzContext* ctx);         // rzUpdateTerrain: only what change
 // the neighbours in the VBO; withFog: also only those that start before the
 // end of the fog. Program and uniforms already set.
 void drawTerrain(const RzContext* ctx, const Mat4& matrix, bool withFog);
+void drawTerrainDepth(const RzContext* ctx, const Mat4& matrix, int32_t lod);   // the chunks in a shadow map
+void destroyTerrainDepth(RzContext* ctx);
 void buildAtlasLevels(uint32_t* tiles, const uint8_t* indices, const uint8_t* paletteRGB);
 void downsample(const uint32_t* src, uint32_t* dst, int32_t dstSide);
 void fillTransparent(uint32_t* img, int32_t side);   // colour of the alpha 0 texels = opaque neighbours
@@ -740,7 +751,8 @@ void  moveSkirtEdgeVertex(RzContext* ctx, int32_t gc, int32_t gr);   // a border
 void  setExtendedHeight(RzContext* ctx, int32_t gc, int32_t gr, float height);   // a point of the map
 uint8_t skirtTile(const RzContext* ctx, int32_t c, int32_t r);   // block of a cell of the continuation
 float extendedGroundHeight(const RzContext* ctx, float x, float z);
-void  drawSkirt(const RzContext* ctx, const Mat4& matrix, bool withFog);   // as drawTerrain
+// as drawTerrain; ground (x0, z0, x1, z1), if given: only the regions that reach that rectangle
+void  drawSkirt(const RzContext* ctx, const Mat4& matrix, bool withFog, const float* ground = nullptr);
 void  drawWall(const RzContext* ctx, const Mat4& viewProj);
 
 // rz_wheels.cpp
