@@ -78,7 +78,7 @@ too, played through an AudioWorklet), and a minimap in the bottom right corner o
 [renderizeitor](https://github.com/harrison3000/renderizeitor): PCX files from memory, the page's
 canvas), whose WebGL calls are imports of the module done one for one by `web/webgl.js`; its GLSL
 ES 3.00 shaders are in `web/shaders.js`, asked for by name. The page draws the text over it; the
-draw distance (where the fog starts, 10 to 100 tiles; it ends at 1.35 times that) is a slider by the map list, and the quality
+draw distance (where the fog starts, 8 to 100 tiles; it ends at 1.5 times that) is a slider by the map list, and the quality
 another: high (three shadow cascades of 2048), medium (one of 2048 up to 25 tiles, 0.75 of the
 screen's resolution; the default on a touch screen) or low (one of 512 up to 20 tiles, half the
 resolution). No map preview; Esc goes back to the list of maps. `make wasm-test` checks the game itself on 32-bit WebAssembly:
