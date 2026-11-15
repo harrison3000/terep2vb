@@ -4,11 +4,27 @@
 // the "#version 300 es" line and the defines before the text.
 // Comments as the renderer's.
 
+// Light (terrain and objects), by the angle between the face's normal and the
+// direction to the light: up to kFullLightAngle (0 = the light square on the face)
+// the original colour; from there to 90° it darkens linearly down to kShadeLevel,
+// which is also the light of the faces turned away and of the cast shadows.
+// To adjust how dark the shaded part gets: kShadeLevel (0 black, 1 no shading).
+const kFullLightAngle = 45.0;   // degrees
+const kShadeLevel     = 0.45;
+const lightGLSL = `
+const float kShade = ${kShadeLevel.toFixed(4)};
+const float kFullLight = ${(kFullLightAngle * Math.PI / 180).toFixed(6)};   // radians
+float faceLight(float ndotl) {
+    float angle = acos(clamp(ndotl, -1.0, 1.0));
+    return mix(1.0, kShade, clamp((angle - kFullLight) / (1.5707963 - kFullLight), 0.0, 1.0));
+}
+`;
+
 export const shaders = {
 
 // Terrain: mesh built on the CPU at loading (rz_terrain.cpp), a vertex per
 // triangle corner, with the triangle's colour (no light), (u, v, block) and
-// the face's normal. Flat light: ambient + diffuse by the normal, per triangle
+// the face's normal. Flat light by the angle to the light (faceLight), per triangle
 // (the three vertices have the same normal; `flat` takes the last one's).
 'terrain.vert': `layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec4 aColor;      // B, G, R, 0 normalised
@@ -19,11 +35,10 @@ uniform mat4 uModel;                      // identity; wheels: each wheel's posi
 uniform mat4 uShadowMatrix[3];            // light: cascades 0, 1 and 2
 uniform vec3 uShadowOffset;               // normal offset of each cascade (world)
 uniform vec3  uLight;                     // direction to the light (normalised)
-uniform float uAmbient;
-
+${lightGLSL}
 flat out vec3  vColor;                    // the triangle's base colour, WITHOUT light
 flat out int   vLayer;
-flat out float vLight;                    // the triangle's flat light, 0..1
+flat out float vLight;                    // the triangle's flat light, kShade..1
 out float vLightSmooth;                   // the same light, interpolated (normals per vertex): wheels
 out vec2 vUV;
 out vec3 vShadow0;
@@ -36,7 +51,7 @@ out float vNdotL;                         // normal · light (shadow at the term
 void main() {
     vec3 n = normalize(mat3(uModel) * aNormal.xyz);
     vNdotL = dot(n, uLight);
-    vLight = uAmbient + (1.0 - uAmbient) * max(vNdotL, 0.0);
+    vLight = faceLight(vNdotL);
     vLightSmooth = vLight;
     vColor = aColor.bgr;
     vUV    = aUvLayer.xy;
@@ -58,9 +73,8 @@ void main() {
 // Fixed filter, sampler state only: nearest within the mipmap level and
 // linear blending between levels (GL_NEAREST_MIPMAP_LINEAR); textureGrad with the
 // derivatives taken before the fog's branch.
-// With a texture, the colour is multiplied by a light shading (the triangle's
-// flat light toned down by uShading) and, in the shadow, by uShadowDim. In the flat
-// colours, which come lit already, the triangle's light drops to uShadowLight.
+// The colour (texel or flat) is multiplied by the triangle's light (faceLight);
+// in the cast shadow, by kShade.
 // The output has alpha 0 (the canvas is opaque: alpha false in webgl.js).
 'terrain.frag': `precision highp float;
 precision highp int;
@@ -97,10 +111,7 @@ uniform vec3  uCascade;                   // end of cascade 0, end of 1, transit
 uniform int   uCascadeOnlyFar;            // overview: only cascade 2
 uniform int   uTextured;
 uniform int   uSmooth;                    // 1: per-pixel light (vLightSmooth), for the wheels
-uniform float uShading;
-uniform float uShadowLight;               // light in the shadow (kShadowLight)
-uniform float uShadowDim;                 // textured ground in the shadow: a fixed factor
-
+${lightGLSL}
 out vec4 fragColor;
 
 // Shadow: 1 lit, 0 in the shadow. Outside a map's box, it does not shade.
@@ -140,14 +151,6 @@ float shadowTerm() {
 }
 #endif
 
-// More vivid colours: the saturation pushed up around the pixel's luminance
-// (kept in 0..1)
-const float kSaturation = 1.3;
-vec3 vivid(vec3 c) {
-    float l = dot(c, vec3(0.299, 0.587, 0.114));
-    return clamp(mix(vec3(l), c, kSaturation), 0.0, 1.0);
-}
-
 // Fog factor (0 clear, 1 only fog)
 float fogFactor() {
     if (uFogOn == 0) return 0.0;
@@ -165,10 +168,10 @@ void main() {
     }
     float lit   = shadowTerm() * smoothstep(0.0, uShadowTerminator, vNdotL);
     float base  = (uSmooth != 0) ? vLightSmooth : vLight;   // per pixel in the wheels, flat elsewhere
-    float light = mix(min(uShadowLight, base), base, lit);
+    float light = mix(kShade, base, lit);
     vec3 color;
     if (uTextured == 0) {
-        color = vivid(vColor * light);                      // vColor is the base colour already, no light
+        color = vColor * light;                             // vColor is the base colour, no light
         fragColor = vec4(mix(color, uFogColor, fog), 0.0);
         return;
     }
@@ -176,7 +179,7 @@ void main() {
     vec4 tex = textureGrad(uAtlas, uvw, dUVx, dUVy);         // nearest in the level, linear between levels
     if (tex.a < 0.5) discard;                                // the PCX's index 255: transparent
     vec3 texel = tex.rgb;
-    color = vivid(texel * mix(1.0, vLight, uShading) * mix(uShadowDim, 1.0, lit));
+    color = texel * light;
     fragColor = vec4(mix(color, uFogColor, fog), 0.0);
 }
 `,
@@ -201,7 +204,7 @@ layout(std140) uniform ObjectData {
 uniform mat4 uShadowMatrix[3];            // light: cascades 0, 1 and 2
 uniform vec3 uShadowOffset;               // normal offset of each cascade (world)
 uniform vec3  uLight;                     // direction to the light (normalised)
-uniform float uAmbient;
+${lightGLSL}
 flat out float vLight;
 out vec4 vColor;                          // interpolated: the shaded polygons (the others: the same at the corners)
 flat out vec3 vNormal;                    // outward normal (the glass texels' highlight)
@@ -241,7 +244,7 @@ void main() {
     }
     vec3 n = normalize(mat3(uModel) * normal);
     vNdotL = dot(n, uLight);
-    vLight = uAmbient + (1.0 - uAmbient) * max(vNdotL, 0.0);
+    vLight = faceLight(vNdotL);
     vNormal = n;
     vUV = aUV;
     vColor = aColor;
@@ -296,7 +299,7 @@ uniform float uSpecular, uShininess;
 uniform sampler2DArrayShadow uShadow;     // the three cascades, one per layer
 uniform vec3  uCascade;                   // end of cascade 0, end of 1, transition band (world)
 uniform int   uCascadeOnlyFar;            // overview: only cascade 2
-uniform float uShadowLight;               // light in the shadow (kShadowLight)
+${lightGLSL}
 uniform int   uDecalCount;                // discs projected from above (rzSetObjectDecals)
 uniform vec4  uDecal[4];                  // x, z (world), radius, alpha
 uniform vec3  uDecalColor[4];
@@ -358,14 +361,6 @@ float shadowTerm() {
 }
 #endif
 
-// More vivid colours: the saturation pushed up around the pixel's luminance
-// (kept in 0..1)
-const float kSaturation = 1.3;
-vec3 vivid(vec3 c) {
-    float l = dot(c, vec3(0.299, 0.587, 0.114));
-    return clamp(mix(vec3(l), c, kSaturation), 0.0, 1.0);
-}
-
 // Fog factor (0 clear, 1 only fog)
 float fogFactor() {
     if (uFogOn == 0) return 0.0;
@@ -406,7 +401,7 @@ void main() {
         texel = vColor.rgb;                                  // solid colour: the same light as the texel's
     }
     float lit = shadowTerm() * smoothstep(0.0, uShadowTerminator, vNdotL);
-    vec3 color = decals(vivid(texel * mix(min(uShadowLight, vLight), vLight, lit)));
+    vec3 color = decals(texel * mix(kShade, vLight, lit));
     fragColor = vec4(mix(color, uFogColor, fog), 0.0);
 }
 `,
