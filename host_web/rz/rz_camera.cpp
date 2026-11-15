@@ -511,8 +511,6 @@ Mat4 updateCamera(RzContext* ctx) {
     const float fogFar = (sqrtf(dot(toFog, toFog)) + ctx->fogFar) * 1.02f;
     if (farPlane > fogFar) farPlane = fogFar;
     if (farPlane < nearPlane * 2.0f) farPlane = nearPlane * 2.0f;
-    ctx->nearPlane = nearPlane;
-    ctx->farPlane  = farPlane;
 
     return perspective(ctx->focalX, ctx->focalY, nearPlane, farPlane) * view;
 }

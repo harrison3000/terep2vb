@@ -166,7 +166,8 @@ void main() {
         fragColor = vec4(uFogColor, 0.0);
         return;
     }
-    float lit   = shadowTerm() * smoothstep(0.0, uShadowTerminator, vNdotL);
+    float lit   = smoothstep(0.0, uShadowTerminator, vNdotL);
+    if (lit > 0.0) lit *= shadowTerm();                     // turned from the light: no need to read the map
     float base  = (uSmooth != 0) ? vLightSmooth : vLight;   // per pixel in the wheels, flat elsewhere
     float light = mix(kShade, base, lit);
     vec3 color;
@@ -400,7 +401,8 @@ void main() {
     } else {
         texel = vColor.rgb;                                  // solid colour: the same light as the texel's
     }
-    float lit = shadowTerm() * smoothstep(0.0, uShadowTerminator, vNdotL);
+    float lit = smoothstep(0.0, uShadowTerminator, vNdotL);
+    if (lit > 0.0) lit *= shadowTerm();                      // turned from the light: no need to read the map
     vec3 color = decals(texel * mix(kShade, vLight, lit));
     fragColor = vec4(mix(color, uFogColor, fog), 0.0);
 }
@@ -508,7 +510,7 @@ void main() {
 // Sprites (rz_sprites.cpp): a quad facing the camera, opened in the vertex
 // shader from the centre, the radius and the corner (-1/+1); fog.
 //   Debris (type 0): alpha from the noise texture (array, one layer per picture);
-//     colour with the light already.
+//     colour with the light of a face pointing up, as the flat ground.
 //   Smoke (type 1): a white disc, alpha = 3D value noise (position in the disc
 //     + centre in the world, time) x opacity, with the edge smoothed.
 'sprite.vert': `// One sprite per instance (rz_sprites.cpp): the quad comes from gl_VertexID, six
@@ -519,6 +521,8 @@ layout(location = 2) in vec4 aColor;        // B, G, R, 0 normalised
 layout(location = 3) in float aOpacity;     // smoke: multiplier of the noise
 uniform mat4 uViewProj;
 uniform vec3 uRight, uUp;
+uniform vec3 uLight;                        // direction to the light (normalised)
+${lightGLSL}
 out vec3 vUV;
 flat out vec3 vColor;
 flat out float vOpacity;
@@ -531,7 +535,7 @@ void main() {
     vec2 corner = kCorners[gl_VertexID];
     vec3 p = aCenterRadius.xyz + (uRight * corner.x + uUp * corner.y) * aCenterRadius.w;
     vUV = vec3(corner * 0.5 + 0.5, float(aFrameType.x));
-    vColor = aColor.bgr;
+    vColor = aColor.bgr * faceLight(uLight.y);
     vOpacity = aOpacity;
     vType = aFrameType.y;
     vCenter = aCenterRadius.xyz;
@@ -553,7 +557,6 @@ uniform float uTime;        // seconds x the speed of the smoke's noise
 uniform int   uFogOn;
 uniform float uFogStart, uFogEnd;
 uniform vec3  uFogColor;
-uniform vec3  uEye;
 uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
 out vec4 fragColor;
 float hash3(vec3 p) {
@@ -594,7 +597,8 @@ void main() {
 // Boundary wall (rz_border.cpp): semi-transparent, with red Xs of
 // uXSize tiles; only near the target (fade between uFadeFar and uFadeNear, the
 // horizontal distance from the target to the wall's point); with fog.
-// Sky (rz_sky.cpp): a triangle that covers the screen; each pixel's ray comes
+// Sky (rz_sky.cpp): a triangle that covers the screen, at the far end of the depth
+// (drawn after the opaque: only the pixels left uncovered); each pixel's ray comes
 // from the camera's basis and the focals. Base: the background colour (the fog's,
 // which blends at the horizon); the sun (light background) or the moon (dark) in the
 // light's direction; discreet clouds on a high plane, in cells, fading at the horizon.
@@ -680,7 +684,6 @@ uniform float uTop, uTopFade;   // v (tiles above the base) of the top and the b
 uniform int   uFogOn;
 uniform float uFogStart, uFogEnd;
 uniform vec3  uFogColor;
-uniform vec3  uEye;
 uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
 out vec4 fragColor;
 void main() {

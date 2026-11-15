@@ -119,12 +119,11 @@ void bindFog(const RzContext* ctx, const FogUniforms& u) {
     glUniform3f(u.eye, ctx->eyePos.x, ctx->eyePos.y, ctx->eyePos.z);
 }
 
-// Flat light (terrain and objects): direction and ambient, fixed; the program has to
-// be in use
+// The light's direction, fixed (the shade's level is the shaders': web/shaders.js);
+// the program has to be in use
 void initLightUniforms(GLuint program) {
     const Vec3 l = lightDirection();
     glUniform3f(glGetUniformLocation(program, "uLight"), l.x, l.y, l.z);
-    glUniform1f(glGetUniformLocation(program, "uAmbient"), kAmbient);
 }
 
 bool createRenderer(RzContext* ctx) {
@@ -135,18 +134,12 @@ bool createRenderer(RzContext* ctx) {
     t.viewProj = glGetUniformLocation(t.program, "uViewProj");
     t.atlas    = glGetUniformLocation(t.program, "uAtlas");
     t.textured = glGetUniformLocation(t.program, "uTextured");
-    t.shading  = glGetUniformLocation(t.program, "uShading");
-    t.ambient   = glGetUniformLocation(t.program, "uShadowLight");
     t.smooth   = glGetUniformLocation(t.program, "uSmooth");
     t.model    = glGetUniformLocation(t.program, "uModel");
-    const GLint shadowDim = glGetUniformLocation(t.program, "uShadowDim");
     glUseProgram(t.program);
     glUniform1i(t.atlas, kUnitAtlas);
     glUniform1i(t.smooth, 0);
     setMatrix(t.model, Mat4::identity());
-    glUniform1f(t.shading, kTexturedShading);
-    glUniform1f(t.ambient, kShadowLight);
-    glUniform1f(shadowDim, kShadowTexturedDim);
     initShadowUniforms(t.program, t.shadow);
     initFogUniforms(t.program, t.fog);
     initLightUniforms(t.program);
@@ -156,7 +149,6 @@ bool createRenderer(RzContext* ctx) {
     if (!o.program) return false;
     o.viewProj = glGetUniformLocation(o.program, "uViewProj");
     o.texture  = glGetUniformLocation(o.program, "uTexture");
-    o.ambient   = glGetUniformLocation(o.program, "uShadowLight");
     o.model    = glGetUniformLocation(o.program, "uModel");
     o.fromBuffer = glGetUniformLocation(o.program, "uFromBuffer");
     o.texelMode = glGetUniformLocation(o.program, "uTexelMode");
@@ -168,7 +160,6 @@ bool createRenderer(RzContext* ctx) {
     glUniform1i(o.fromBuffer, 0);
     glUniformBlockBinding(o.program, glGetUniformBlockIndex(o.program, "ObjectData"), kObjectDataBinding);
     glUniform1i(o.texture, kUnitAtlas);
-    glUniform1f(o.ambient, kShadowLight);
     glUniform1f(glGetUniformLocation(o.program, "uSpecular"), kGlassSpecular);    // glass texels
     glUniform1f(glGetUniformLocation(o.program, "uShininess"), kGlassShininess);
     initShadowUniforms(o.program, o.shadow);
@@ -242,20 +233,34 @@ void renderFrame(RzContext* ctx) {
     glViewport(0, 0, ctx->width, ctx->height);
     glClearColor(ctx->backgroundR, ctx->backgroundG, ctx->backgroundB, 0.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    drawSky(ctx);                                 // behind everything: sun or moon, clouds
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
     glFrontFace(GL_CCW);                          // front = anticlockwise on the screen (as in the software one)
 
+    // The frame's uniforms of the two programs of the opaque passes, once: the
+    // passes below only put the program in use
+    bindShadowTexture(ctx);                       // leaves unit 0 (kUnitAtlas) active
+    {
+        const ObjectProgram& o = ctx->objectProgram;
+        glUseProgram(o.program);
+        setMatrix(o.viewProj, viewProj);
+        setShadowUniforms(ctx, o.shadow);
+        bindFog(ctx, o.fog);
+        if (ctx->decalCount) {                    // projected discs (rzSetObjectDecals); the count: setObjectDecals
+            glUniform4fv(o.decal, ctx->decalCount, ctx->decals);
+            glUniform3fv(o.decalColor, ctx->decalCount, ctx->decalColors);
+        }
+        const TerrainProgram& t = ctx->terrainProgram;
+        glUseProgram(t.program);
+        setMatrix(t.viewProj, viewProj);
+        setShadowUniforms(ctx, t.shadow);
+        bindFog(ctx, t.fog);
+    }
+
     if (ctx->hasTerrain()) {
         const TerrainProgram& t = ctx->terrainProgram;
         const bool textured = ctx->hasAtlas && ctx->hasTileMap;
-        glUseProgram(t.program);
-        setMatrix(t.viewProj, viewProj);
-        bindShadowMaps(ctx, t.shadow);
-        bindFog(ctx, t.fog);
         glUniform1i(t.textured, textured ? 1 : 0);
-        glActiveTexture(GL_TEXTURE0 + GLenum(kUnitAtlas));
         glBindTexture(GL_TEXTURE_2D_ARRAY, textured ? ctx->atlasTex : 0);
 
         glEnable(GL_CULL_FACE);                   // terrain: only the top face
@@ -264,18 +269,10 @@ void renderFrame(RzContext* ctx) {
         if (ctx->fogOn && ctx->skirtOn) drawSkirt(ctx, viewProj, true);   // continuation past the map: only with fog
     }
 
-    {                                             // projected discs (rzSetObjectDecals)
-        const ObjectProgram& o = ctx->objectProgram;
-        glUseProgram(o.program);
-        glUniform1i(o.decalCount, ctx->decalCount);
-        if (ctx->decalCount) {
-            glUniform4fv(o.decal, ctx->decalCount, ctx->decals);
-            glUniform3fv(o.decalColor, ctx->decalCount, ctx->decalColors);
-        }
-    }
     drawObjects(ctx, viewProj);
     drawWheels(ctx, viewProj);                    // the wheels' tyres: the terrain's program, without texture
     drawWheelFaces(ctx, viewProj);                // the wheels' faces: the objects' program, textured
+    drawSky(ctx);                                 // sun or moon, clouds: only the pixels nothing opaque covered
     drawGlass(ctx, viewProj);                     // glass: filter + highlight, after the opaque
     drawTexturedGlass(ctx, viewProj);             // glass texels: the same filter
     drawSprites(ctx, viewProj);                   // smoke etc.: alpha, back to front

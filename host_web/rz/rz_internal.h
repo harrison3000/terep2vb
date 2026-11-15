@@ -37,8 +37,6 @@ constexpr float kPi              = 3.14159265358979f;
 constexpr float kFovYDegrees     = 50.0f;   // rzSetCameraFov's default
 constexpr float kFovYMin         = 10.0f;
 constexpr float kFovYMax         = 120.0f;
-constexpr float kAmbient         = 0.3f;
-constexpr float kTexturedShading = 0.35f;   // strength of the light on the textured ground (0 = plain texture)
 
 // Overview (no target): the whole terrain, seen from the +z side, fixed pitch
 constexpr float kOverviewPitchDegrees = 50.0f;
@@ -196,9 +194,6 @@ constexpr int32_t kMaxObjectIndices     = 3072;
 constexpr int32_t kObjectIndicesOffset  = kMaxObjectVertices * 16;              // bytes
 constexpr int32_t kObjectDataSize       = kObjectIndicesOffset + kMaxObjectIndices * 4;
 constexpr GLuint  kObjectDataBinding    = 0;      // the block's binding point
-constexpr float   kShadowTexturedDim  = 0.36f;  // textured ground in the shadow (was 0.6, then 0.48)
-constexpr float   kShadowLight        = kAmbient * 0.6f;   // light in the shadow (flat colours and objects):
-                                                         // 40 % below the ambient
 constexpr float   kShadowOffsetFactor = 2.0f;   // glPolygonOffset in the depth pass
 constexpr float   kShadowOffsetUnits  = 4.0f;
 constexpr float   kShadowNormalOffset = 1.5f;   // normal offset when reading, in texels of the map
@@ -409,7 +404,6 @@ struct Object {
     uint8_t   palette[768];         // RGB of the palette of the texture's PCX (the solid colours)
 
     int32_t vertexCount() const   { return int32_t(world.size()); }
-    int32_t triangleCount() const { return int32_t(triangles.size()); }
     int32_t drawVertexCount() const { return int32_t(staging.size()); }   // polygons + lines
 };
 
@@ -425,7 +419,7 @@ struct ShadowUniforms {
 
 struct TerrainProgram {
     GLuint program = 0;
-    GLint  viewProj = -1, atlas = -1, textured = -1, shading = -1, ambient = -1;
+    GLint  viewProj = -1, atlas = -1, textured = -1;
     GLint  smooth = -1;    // per-pixel light (interpolated normal) instead of flat: wheels
     GLint  model = -1;     // uModel: identity, except in the wheels
     ShadowUniforms shadow;
@@ -434,7 +428,7 @@ struct TerrainProgram {
 
 struct ObjectProgram {
     GLuint program = 0;
-    GLint  viewProj = -1, texture = -1, ambient = -1;
+    GLint  viewProj = -1, texture = -1;
     GLint  model = -1;     // uModel: identity, except in the wheels
     GLint  fromBuffer = -1; // 1: objects (positions/normals from the block); 0: the wheels' faces
     GLint  texelMode = -1;  // kTexels*: what the shader draws of the texture
@@ -445,7 +439,7 @@ struct ObjectProgram {
 
 struct GlassProgram {
     GLuint program = 0;
-    GLint  viewProj = -1, light = -1, specular = -1, shininess = -1;
+    GLint  viewProj = -1;
     ShadowUniforms shadow;
     FogUniforms    fog;
 };
@@ -474,7 +468,7 @@ struct Sprite {
     Vec3     center;
     float    radius;       // world
     float    opacity;      // smoke: multiplier of the noise
-    uint32_t color;        // debris: 0x00RRGGBB, with the light already
+    uint32_t color;        // debris: 0x00RRGGBB (the light is the shader's)
     uint8_t  type;         // RZ_SPRITE_*
 };
 struct SpriteKey { float depth; int32_t index; };    // back to front sorting
@@ -530,7 +524,7 @@ struct RzContext {
     std::vector<rz::Sprite>       sprites;
     std::vector<rz::SpriteKey>    spriteOrder;
     std::vector<rz::SpriteInstance> spriteStaging;
-    uint32_t   spritePalette[256] = {};              // 0x00RRGGBB with the light (atlas or grey)
+    uint32_t   spritePalette[256] = {};              // 0x00RRGGBB, no light (atlas or grey)
     rz::GLuint spriteVao = 0, spriteVbo = 0, spriteNoiseTex = 0;
     float      frameStep = 1.0f;                     // this frame: the time since the previous one, in frames of 60 Hz (rzRender)
     float      frameTime = 0.0f;                     // their sum: the time in frames of 60 Hz (noise and smoke)
@@ -607,8 +601,6 @@ struct RzContext {
 
     // Camera
     float terrainRadius = 0.0f;   // R: radius of the terrain's bounding sphere
-    float nearPlane = 0.0f;       // worked out each frame from the camera's position
-    float farPlane  = 0.0f;
 
     // The camera's target: a vertex of an object (chase camera), or none
     // (fixed overview of the terrain)
@@ -706,7 +698,7 @@ void fillTransparent(uint32_t* img, int32_t side);   // colour of the alpha 0 te
 Vec3 lightDirection();
 // A face's normal for the vertex (GL_INT_2_10_10_10_REV normalised: x, y, z
 // in 10 signed bits). It need not come normalised; the null one (degenerate
-// triangle) becomes "down", which only gets the ambient light, as before.
+// triangle) becomes "down", which stays in the shade.
 uint32_t packNormal(Vec3 n);
 // TerrainVertex's layout in the bound VAO (terrain, continuation and wheels):
 // 0 position, 1 colour, 2 (u, v, block, -), 3 normal
@@ -733,7 +725,8 @@ void destroyShadowMaps(RzContext* ctx);
 void renderShadowMaps(RzContext* ctx);
 void initShadowUniforms(GLuint program, ShadowUniforms& u);
 void markTerrainShadowAll(RzContext* ctx);                     // cascade 2 redone at the next frame
-void bindShadowMaps(const RzContext* ctx, const ShadowUniforms& u);
+void bindShadowTexture(const RzContext* ctx);                  // once per frame, for the whole main pass
+void setShadowUniforms(const RzContext* ctx, const ShadowUniforms& u);   // the frame's, program in use
 
 // rz_border.cpp
 bool  createBorder(RzContext* ctx);
@@ -796,6 +789,7 @@ GLuint linkProgram(const char* vertexName, const char* fragmentName);
 // rz_render.cpp: fog (program already in use)
 void initFogUniforms(GLuint program, FogUniforms& u);
 void bindFog(const RzContext* ctx, const FogUniforms& u);
+void initLightUniforms(GLuint program);        // uLight, fixed; program in use
 
 // rz_render.cpp
 bool createRenderer(RzContext* ctx);
@@ -811,6 +805,10 @@ inline void setMatrices(GLint loc, const Mat4* m, int32_t count) {
     glUniformMatrix4fv(loc, count, GL_FALSE, columns);
 }
 inline void setMatrix(GLint loc, const Mat4& m) { setMatrices(loc, &m, 1); }
+
+// The frame's uniforms (view-projection, shadows, fog) of the terrain's and the
+// objects' programs are set once per frame (renderFrame), before the main
+// pass: the passes that use those programs only put them in use.
 
 // The textures' RGBA8 texel (in memory R, G, B, A), from 0xRRGGBB and the alpha
 inline uint32_t rgbaTexel(uint32_t rgb, uint32_t alpha) {
@@ -837,6 +835,10 @@ void drawObjectsDepth(RzContext* ctx, const Mat4& lightViewProj, int32_t onlyId,
 void drawObjects(RzContext* ctx, const Mat4& viewProj);
 void drawTexturedGlass(RzContext* ctx, const Mat4& viewProj);   // glass texels, after the opaque
 bool objectTextureGlass(const RzContext* ctx, const Object& o);  // the texture it uses has glass
+// uDecalCount for an object (objects' program in use): the context's discs if one of them
+// reaches the object, otherwise none (the shader does not go through them); `set`: the
+// value the uniform has (-1 at the start of a pass)
+void setObjectDecals(const RzContext* ctx, const Object& o, int32_t* set);
 void destroyAllObjects(RzContext* ctx);
 void markObjectsDirty(RzContext* ctx);        // the solid colours' palette changed: corners to upload again
 

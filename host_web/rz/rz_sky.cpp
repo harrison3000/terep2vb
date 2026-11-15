@@ -1,6 +1,7 @@
-// Sky: a triangle that covers the screen, drawn right after clearing (behind
-// everything, no depth). The base is the background colour (the fog's: the
-// horizon blends into the terrain that fades into it); over it, the sun (light
+// Sky: a triangle that covers the screen at the far end of the depth, drawn after
+// everything opaque (only the pixels left uncovered run its shader). The base is
+// the background colour (the fog's: the horizon blends into the terrain that
+// fades into it); over it, the sun (light
 // background) or the moon (dark background) in the light's direction, and
 // discreet clouds on a high plane, in cells (slightly pixelated), drifting slowly,
 // fading near the horizon. Each pixel's ray comes from the camera's basis and
@@ -33,7 +34,8 @@ void destroySky(RzContext* ctx) {
     if (ctx->skyVao) glDeleteVertexArrays(1, &ctx->skyVao);
 }
 
-// After glClear, before everything (the frame's camera already worked out)
+// After the opaque passes, before the translucent ones: the triangle is at depth 1,
+// the cleared value, so with GL_LEQUAL it passes only where nothing was drawn
 void drawSky(const RzContext* ctx) {
     const SkyProgram& s = ctx->skyProgram;
     const Vec3 l = lightDirection();
@@ -56,13 +58,13 @@ void drawSky(const RzContext* ctx) {
     const Vec3 top = cross(side, l);
     glUniform3f(s.moonSide, side.x, side.y, side.z);
     glUniform3f(s.moonTop, top.x, top.y, top.z);
-    glDisable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LEQUAL);
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
     glBindVertexArray(ctx->skyVao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glDepthMask(GL_TRUE);
-    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
 }
 
 } // namespace rz

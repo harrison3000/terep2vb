@@ -267,11 +267,15 @@ void initShadowUniforms(GLuint program, ShadowUniforms& u) {
     glUniform1f(glGetUniformLocation(program, "uShadowTerminator"), kShadowTerminator);
 }
 
-// Program already in use. Leaves texture unit 0 active.
-void bindShadowMaps(const RzContext* ctx, const ShadowUniforms& u) {
+// The shadows' texture in its unit, for the whole main pass. Leaves texture unit 0 active.
+void bindShadowTexture(const RzContext* ctx) {
     glActiveTexture(GL_TEXTURE0 + GLenum(kUnitShadow));
     glBindTexture(GL_TEXTURE_2D_ARRAY, ctx->shadowTex);
     glActiveTexture(GL_TEXTURE0);
+}
+
+// The frame's cascades. Program already in use.
+void setShadowUniforms(const RzContext* ctx, const ShadowUniforms& u) {
     setMatrices(u.matrices, ctx->shadowMatrix, kShadowMaps);
     const float cs = ctx->cellSize;
     glUniform3f(u.cascade, kCascadeSplit0 * cs, ctx->shadowReach * cs, kCascadeBlend * cs);

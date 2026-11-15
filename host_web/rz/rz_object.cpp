@@ -347,19 +347,18 @@ void drawObjectsDepth(RzContext* ctx, const Mat4& lightViewProj, int32_t onlyId,
 void drawObjects(RzContext* ctx, const Mat4& viewProj) {
     const Frustum f = frustumOf(viewProj);
     bool programBound = false;
+    int32_t decals = -1;
     for (Object& o : ctx->objects) {
         if (!drawable(o) || !objectInView(ctx, o, f)) continue;
         const ObjectProgram& prog = ctx->objectProgram;
         if (!programBound) {
             glEnable(GL_CULL_FACE);
             glCullFace(GL_FRONT);
-            glUseProgram(prog.program);
-            setMatrix(prog.viewProj, viewProj);
-            bindShadowMaps(ctx, prog.shadow);           // leaves unit 0 active
-            bindFog(ctx, prog.fog);
+            glUseProgram(prog.program);                 // the frame's uniforms: renderFrame
             glUniform1i(prog.fromBuffer, 1);
             programBound = true;
         }
+        setObjectDecals(ctx, o, &decals);
         bindObjectBuffers(o);
         // Own texture or fallback
         const GLuint  texture = o.texture ? o.texture : ctx->fallbackTex;
@@ -375,6 +374,20 @@ bool objectTextureGlass(const RzContext* ctx, const Object& o) {
     return o.texture ? o.textureGlass : ctx->fallbackGlass;
 }
 
+// The discs only cost (a loop per pixel) in the objects one of them reaches: seen
+// from above, the disc against the object's sphere (plus a tile, for the wheels)
+void setObjectDecals(const RzContext* ctx, const Object& o, int32_t* set) {
+    int32_t count = 0;
+    for (int32_t i = 0; i < ctx->decalCount && !count; ++i) {
+        const float* d = ctx->decals + 4 * i;           // x, z, radius, alpha
+        const float dx = o.center.x - d[0], dz = o.center.z - d[1];
+        const float reach = d[2] * 1.02f + o.radius + ctx->cellSize;
+        if (dx * dx + dz * dz <= reach * reach) count = ctx->decalCount;
+    }
+    if (count != *set) glUniform1i(ctx->objectProgram.decalCount, count);
+    *set = count;
+}
+
 // The textures' glass texels (rz_internal.h, kFirstGlassIndex): again the
 // objects whose texture has them, in the objects' program in kTexelsGlass, with
 // the glass's state (rz_glass.cpp: highlight + destination x grey, writing
@@ -383,15 +396,13 @@ void drawTexturedGlass(RzContext* ctx, const Mat4& viewProj) {
     const Frustum f = frustumOf(viewProj);
     const ObjectProgram& prog = ctx->objectProgram;
     bool programBound = false;
+    int32_t decals = -1;
     for (Object& o : ctx->objects) {
         if (!drawable(o) || !objectTextureGlass(ctx, o) || !objectInView(ctx, o, f)) continue;
         if (!programBound) {
             glEnable(GL_CULL_FACE);
             glCullFace(GL_FRONT);
-            glUseProgram(prog.program);
-            setMatrix(prog.viewProj, viewProj);
-            bindShadowMaps(ctx, prog.shadow);           // leaves unit 0 active
-            bindFog(ctx, prog.fog);
+            glUseProgram(prog.program);                 // the frame's uniforms: renderFrame
             glUniform1i(prog.fromBuffer, 1);
             glUniform1i(prog.texelMode, kTexelsGlass);
             glEnable(GL_BLEND);
@@ -400,6 +411,7 @@ void drawTexturedGlass(RzContext* ctx, const Mat4& viewProj) {
             glDepthMask(GL_FALSE);
             programBound = true;
         }
+        setObjectDecals(ctx, o, &decals);
         bindObjectBuffers(o);
         glBindTexture(GL_TEXTURE_2D, o.texture ? o.texture : ctx->fallbackTex);
         glBindVertexArray(o.vao);

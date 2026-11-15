@@ -341,10 +341,7 @@ void drawWheels(RzContext* ctx, const Mat4& viewProj) {
     for (const Object& o : ctx->objects) {
         if (!o.alive || !o.positioned || o.wheelStaging.empty() || !objectInView(ctx, o, f)) continue;
         if (!bound) {
-            glUseProgram(t.program);
-            setMatrix(t.viewProj, viewProj);
-            bindShadowMaps(ctx, t.shadow);
-            bindFog(ctx, t.fog);
+            glUseProgram(t.program);             // the frame's uniforms: renderFrame
             glUniform1i(t.textured, 0);
             glUniform1i(t.smooth, 1);            // tyre: per-pixel light (smooth normals)
             glDisable(GL_CULL_FACE);
@@ -367,14 +364,12 @@ void drawWheels(RzContext* ctx, const Mat4& viewProj) {
 void drawWheelFaces(RzContext* ctx, const Mat4& viewProj) {
     const Frustum f = frustumOf(viewProj);
     bool bound = false;
+    int32_t decals = -1;
     const ObjectProgram& prog = ctx->objectProgram;
     for (const Object& o : ctx->objects) {
         if (!o.alive || !o.positioned || o.wheelCapVerts <= 0 || !objectInView(ctx, o, f)) continue;
         if (!bound) {
-            glUseProgram(prog.program);
-            setMatrix(prog.viewProj, viewProj);
-            bindShadowMaps(ctx, prog.shadow);           // leaves unit 0 active
-            bindFog(ctx, prog.fog);
+            glUseProgram(prog.program);                 // the frame's uniforms: renderFrame
             // aPolygon (3) and aColor (4) have no array here: aPolygon's fixed
             // value has to be of the shader's type (ivec3), otherwise WebGL does not
             // draw (uFromBuffer is 0), and aColor's says "textured"
@@ -383,6 +378,7 @@ void drawWheelFaces(RzContext* ctx, const Mat4& viewProj) {
             glDisable(GL_CULL_FACE);
             bound = true;
         }
+        setObjectDecals(ctx, o, &decals);
         glBindTexture(GL_TEXTURE_2D, o.texture ? o.texture : ctx->fallbackTex);
         glUniform1i(prog.texelMode, objectTextureGlass(ctx, o) ? kTexelsOpaqueGlass : kTexelsOpaque);
         glBindVertexArray(o.wheelCapVao);

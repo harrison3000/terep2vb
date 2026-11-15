@@ -71,11 +71,11 @@ bool createGlassProgram(RzContext* ctx) {
     g.program = linkProgram("glass.vert", "glass.frag");
     if (!g.program) return false;
     g.viewProj  = glGetUniformLocation(g.program, "uViewProj");
-    g.light     = glGetUniformLocation(g.program, "uLight");
-    g.specular  = glGetUniformLocation(g.program, "uSpecular");
-    g.shininess = glGetUniformLocation(g.program, "uShininess");
-    initShadowUniforms(g.program, g.shadow);
+    initShadowUniforms(g.program, g.shadow);      // leaves the program in use
     initFogUniforms(g.program, g.fog);
+    initLightUniforms(g.program);
+    glUniform1f(glGetUniformLocation(g.program, "uSpecular"), kGlassSpecular);
+    glUniform1f(glGetUniformLocation(g.program, "uShininess"), kGlassShininess);
     return true;
 }
 
@@ -96,11 +96,7 @@ void drawGlass(RzContext* ctx, const Mat4& viewProj) {
             const GlassProgram& g = ctx->glassProgram;
             glUseProgram(g.program);
             setMatrix(g.viewProj, viewProj);
-            const Vec3 l = lightDirection();
-            glUniform3f(g.light, l.x, l.y, l.z);
-            glUniform1f(g.specular, kGlassSpecular);
-            glUniform1f(g.shininess, kGlassShininess);
-            bindShadowMaps(ctx, g.shadow);
+            setShadowUniforms(ctx, g.shadow);
             bindFog(ctx, g.fog);
             glEnable(GL_CULL_FACE);
             glCullFace(GL_FRONT);                     // as the objects: only the outside face

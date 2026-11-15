@@ -112,16 +112,12 @@ void buildNoiseTexture(RzContext* ctx) {
 } // namespace
 
 // The sprites' palette: the atlas's (rzLoadTileAtlas); before it, a grey ramp.
-// With the light of a face pointing up already, as the flat ground.
+// The light (a face pointing up, as the flat ground) is the shader's.
 void setSpritePalette(RzContext* ctx, const uint8_t* paletteRGB) {
-    const Vec3 l = lightDirection();
-    const float light = kAmbient + (1.0f - kAmbient) * (l.y > 0.0f ? l.y : 0.0f);
-    for (int32_t i = 0; i < 256; ++i) {
-        const float r = paletteRGB ? paletteRGB[i * 3 + 0] : float(i);
-        const float g = paletteRGB ? paletteRGB[i * 3 + 1] : float(i);
-        const float b = paletteRGB ? paletteRGB[i * 3 + 2] : float(i);
-        auto byte = [](float c) { return uint32_t(c < 0.0f ? 0.0f : (c > 255.0f ? 255.0f : c + 0.5f)); };
-        ctx->spritePalette[i] = (byte(r * light) << 16) | (byte(g * light) << 8) | byte(b * light);
+    for (uint32_t i = 0; i < 256; ++i) {
+        ctx->spritePalette[i] = paletteRGB
+            ? (uint32_t(paletteRGB[i * 3]) << 16) | (uint32_t(paletteRGB[i * 3 + 1]) << 8) | paletteRGB[i * 3 + 2]
+            : i * 0x010101u;
     }
 }
 
@@ -135,6 +131,9 @@ bool createSprites(RzContext* ctx) {
     p.noise    = glGetUniformLocation(p.program, "uNoise");
     p.time     = glGetUniformLocation(p.program, "uTime");
     initFogUniforms(p.program, p.fog);
+    glUseProgram(p.program);
+    initLightUniforms(p.program);
+    glUniform1i(p.noise, 0);                      // texture unit 0
 
     ctx->sprites.reserve(kMaxSprites);
     ctx->spriteOrder.reserve(kMaxSprites);
@@ -217,7 +216,6 @@ void drawSprites(RzContext* ctx, const Mat4& viewProj) {
     glUniform3f(p.up, ctx->camUp.x, ctx->camUp.y, ctx->camUp.z);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D_ARRAY, ctx->spriteNoiseTex);
-    glUniform1i(p.noise, 0);
     glUniform1f(p.time, fmodf(ctx->frameTime * (kSmokeNoiseSpeed / 60.0f), 1000.0f));
     bindFog(ctx, p.fog);
 
