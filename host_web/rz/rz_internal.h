@@ -27,11 +27,17 @@ constexpr int32_t kPaletteSize   = 766;                         // sum of 3 heig
 constexpr int32_t kChunkQuads    = 16;
 constexpr int32_t kChunksPerSide = (kQuadsPerSide + kChunkQuads - 1) / kChunkQuads;   // 16 (the last one with 15)
 constexpr int32_t kChunkCount    = kChunksPerSide * kChunksPerSide;
-// The terrain in the shadow maps (rz_terrain.cpp, drawTerrainDepth): its own meshes, positions
-// only and indexed, in levels of detail; level L has a vertex every 2^L of the grid
-constexpr int32_t kDepthLods     = 2;
-constexpr int32_t kShadowLodNear = 0;   // cascades 0 and 1 (and the only one of the lighter qualities)
-constexpr int32_t kShadowLodFar  = 1;   // cascade 2, and the overview's whole terrain
+// The terrain in the shadow maps (rz_terrain.cpp, drawTerrainDepth): its own mesh, positions
+// only and indexed, in levels of detail: quads up to kDepthTolerance heights from a plane merged
+constexpr int32_t kDepthLevels      = 3;
+constexpr float   kDepthTolerance[kDepthLevels] = { 0.0f, 1.0f, 2.0f };   // 0: every quad, as it is
+// Cascade 0 has every quad on purpose: the terrain deforms under the cars (the ice
+// breaking, for one), and there its shadows change in the same frame, with no wait
+// for the rectangles to be redone
+constexpr int32_t kShadowLevelNear  = 0;   // cascade 0
+constexpr int32_t kShadowLevelMid   = 1;   // cascade 1, and the only one of the lighter qualities
+constexpr int32_t kShadowLevelFar   = 2;   // cascade 2, and the overview's whole terrain
+constexpr int32_t kDepthRefreshFrames = 15;   // from a height changing to its chunks' rectangles redone
 
 // Default background colour (before rzSetBackgroundColor + rzLoadTileAtlas), already in float
 constexpr float kBackgroundR = 32.0f / 255.0f;
@@ -590,10 +596,14 @@ struct RzContext {
         float   yMin = 0.0f, yMax = 0.0f;
     };
     TerrainChunk terrainChunks[rz::kChunkCount];    // row-major, chunk (x, z) at z · kChunksPerSide + x
-    // The shadow maps' terrain, per level of detail: positions, and indices in chunks
-    rz::GLuint depthVao[rz::kDepthLods] = {}, depthVbo[rz::kDepthLods] = {}, depthIbo[rz::kDepthLods] = {};
-    int32_t    depthFirst[rz::kDepthLods][rz::kChunkCount] = {};   // each chunk's indices: the first, how many
-    int32_t    depthCount[rz::kDepthLods][rz::kChunkCount] = {};
+    // The shadow maps' terrain: the positions, and per level of detail the indices in chunks
+    rz::GLuint depthVbo = 0, depthVao[rz::kDepthLevels] = {}, depthIbo[rz::kDepthLevels] = {};
+    int32_t    depthFirst[rz::kDepthLevels][rz::kChunkCount] = {};   // each chunk's indices in the buffer: the first, how many
+    int32_t    depthCount[rz::kDepthLevels][rz::kChunkCount] = {};
+    std::vector<uint16_t> depthIndices[rz::kDepthLevels];           // a slot of kChunkQuads^2 quads per chunk
+    std::vector<uint16_t> depthStaging;                             // a level's, packed (upload)
+    bool       depthDirty[rz::kChunkCount] = {};                     // heights changed: rectangles to redo
+    int32_t    depthDirtyFrames = 0;                                 // frames since the first of them (0: none)
     const uint8_t* heightSource = nullptr;  // the host's buffers (rzSetHeightmap/rzSetTileMap),
     const uint8_t* tileSource   = nullptr;  // read again by rzUpdateTerrain
     bool hasTerrain() const { return !heights.empty(); }
@@ -704,7 +714,8 @@ bool updateTerrain(RzContext* ctx);         // rzUpdateTerrain: only what change
 // the neighbours in the VBO; withFog: also only those that start before the
 // end of the fog. Program and uniforms already set.
 void drawTerrain(const RzContext* ctx, const Mat4& matrix, bool withFog);
-void drawTerrainDepth(const RzContext* ctx, const Mat4& matrix, int32_t lod);   // the chunks in a shadow map
+void drawTerrainDepth(const RzContext* ctx, const Mat4& matrix, int32_t level);   // the chunks in a shadow map
+void refreshTerrainDepth(RzContext* ctx);
 void destroyTerrainDepth(RzContext* ctx);
 void buildAtlasLevels(uint32_t* tiles, const uint8_t* indices, const uint8_t* paletteRGB);
 void downsample(const uint32_t* src, uint32_t* dst, int32_t dstSide);

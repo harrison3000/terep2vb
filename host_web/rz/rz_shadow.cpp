@@ -14,7 +14,7 @@
 // radius only depends on the FOV and the limits: it does not change when the
 // camera turns) and move in steps of a texel, so the shadow does not shake. In
 // all of them, only the terrain's chunks that fall in the box are drawn, from a mesh of
-// positions only, indexed (drawTerrainDepth); past cascade 0, with half the detail.
+// positions only, indexed (drawTerrainDepth); past cascade 0, with nearly flat quads merged.
 // 2 is a square around the eye (half width = end of the fog + recentring +
 // margin), drawn only when the eye moves kCascadeFarRecenter tiles since the
 // last drawing, the fog changes size or a new terrain is loaded
@@ -114,10 +114,10 @@ float sliceSphere(const RzContext* ctx, float d0, float d1, Vec3* center) {
 // and the regions that fall in the map. With the map's box (and the light's view):
 // the continuation only where the box, between the lowest and the highest ground,
 // goes past the map (its four edges along the light, cut at those two heights).
-void drawGroundDepth(const RzContext* ctx, const Mat4& matrix, int32_t lod,
+void drawGroundDepth(const RzContext* ctx, const Mat4& matrix, int32_t level,
                      const Mat4* view = nullptr, const ShadowBox* box = nullptr) {
     if (!ctx->hasTerrain()) return;
-    drawTerrainDepth(ctx, matrix, lod);
+    drawTerrainDepth(ctx, matrix, level);
     if (!ctx->skirtOn) return;
     if (!box) {
         drawSkirt(ctx, matrix, false);
@@ -197,6 +197,7 @@ void renderShadowMaps(RzContext* ctx) {
     const float cs = ctx->cellSize;
     const bool overview = ctx->shadowWholeTerrain;
 
+    if (ctx->hasTerrain()) refreshTerrainDepth(ctx);
     glUseProgram(ctx->depthProgram.program);
     // Depth test turned on right here: without it GL does not write
     // depth (at the 1st frame it has not been turned on by the main pass yet)
@@ -212,7 +213,7 @@ void renderShadowMaps(RzContext* ctx) {
         const ShadowBox whole = { 0.0f, 0.0f, radius };
         ctx->shadowMatrix[2] = boxProjection(ctx, whole) * view;
         beginPass(ctx, ctx->cascades - 1, ctx->shadowMatrix[2]);
-        drawGroundDepth(ctx, ctx->shadowMatrix[2], kShadowLodFar);
+        drawGroundDepth(ctx, ctx->shadowMatrix[2], kShadowLevelFar);
         drawObjectsDepth(ctx, ctx->shadowMatrix[2], -1, -1);
         ctx->cascadeFarValid = true;
         ctx->cascadeFarOverview = true;
@@ -249,7 +250,7 @@ void renderShadowMaps(RzContext* ctx) {
         const ShadowBox box = snappedBox(view, center, half, ctx->shadowSize);
         ctx->shadowMatrix[i] = boxProjection(ctx, box) * view;
         beginPass(ctx, i, ctx->shadowMatrix[i]);
-        drawGroundDepth(ctx, ctx->shadowMatrix[i], kShadowLodNear, &view, &box);
+        drawGroundDepth(ctx, ctx->shadowMatrix[i], i == 0 && !single ? kShadowLevelNear : kShadowLevelMid, &view, &box);
         drawObjectsDepth(ctx, ctx->shadowMatrix[i], -1, -1);
     }
     if (single) {                       // without cascade 2 (the shaders of the CASCADES 1 variant do not read them)
@@ -282,7 +283,7 @@ void renderShadowMaps(RzContext* ctx) {
         ctx->shadowTexel[2] = 2.0f * ctx->cascadeFarHalf / float(ctx->shadowSize);
         ctx->shadowMatrix[2] = boxProjection(ctx, box) * view;
         beginPass(ctx, 2, ctx->shadowMatrix[2]);
-        drawGroundDepth(ctx, ctx->shadowMatrix[2], kShadowLodFar, &view, &box);
+        drawGroundDepth(ctx, ctx->shadowMatrix[2], kShadowLevelFar, &view, &box);
         ctx->cascadeFarValid = true;
         ctx->cascadeFarOverview = false;
     }
