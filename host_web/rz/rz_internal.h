@@ -547,6 +547,9 @@ struct RzContext {
     int32_t    shadowSize = 0;                       // side of the maps (already limited by the driver)
     int32_t    cascades = rz::kShadowMaps;           // 3, or 1 (lighter): layers and FBOs
     float      shadowReach = rz::kCascadeSplit1;     // tiles: how far cascades 0 and 1 go (with 1, the only one)
+    // The frame's (renderShadowMaps), world: the end of cascade 0, of cascade 1 (shadowReach, or
+    // the end of the fog when it is nearer: the maps cover less, sharper) and the blend band
+    float      shadowSplit0 = 0.0f, shadowSplit1 = 0.0f, shadowBlend = 0.0f;
     bool       terrainShadowDirty = true;            // new terrain (loading): cascade 2 redone
     bool       cascadeFarValid = false;              // cascade 2 drawn for the current mode
     bool       cascadeFarOverview = false;           // ...in the overview (whole terrain + objects)

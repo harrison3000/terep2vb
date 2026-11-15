@@ -6,6 +6,8 @@
 //   0  0 .. kCascadeSplit0              terrain + objects, every frame
 //   1  .. kCascadeSplit1                terrain + objects, every frame
 //   2  .. end of the fog                terrain only
+// When the fog ends before kCascadeSplit1 (a short draw distance), 0 and 1 shrink
+// to it, in proportion: the same maps over less ground, sharper shadows.
 // The three are the layers of a depth array texture
 // (sampler2DArrayShadow), kShadowMapSize per side, each layer in its own FBO.
 // Boxes 0 and 1 enclose the sphere of the slice of the camera's frustum (the
@@ -197,8 +199,15 @@ void renderShadowMaps(RzContext* ctx) {
 
     // Cascades 0 and 1: the slice's sphere, terrain (the box's rows) + objects.
     // With a single cascade: 0, from the eye up to ctx->shadowReach
-    const float splits[3] = { 0.0f, kCascadeSplit0 * cs, ctx->shadowReach * cs };
-    const float blend = kCascadeBlend * cs;
+    // Nothing is seen past the end of the fog: when it is nearer than the reach, the
+    // cascades shrink to it, in proportion
+    const float reach = fminf(ctx->shadowReach * cs, ctx->fogFar);
+    const float shrink = reach / (ctx->shadowReach * cs);
+    ctx->shadowSplit0 = kCascadeSplit0 * cs * shrink;
+    ctx->shadowSplit1 = reach;
+    ctx->shadowBlend  = kCascadeBlend * cs * shrink;
+    const float splits[3] = { 0.0f, ctx->shadowSplit0, reach };
+    const float blend = ctx->shadowBlend;
     const bool single = ctx->cascades == 1;
     for (int32_t i = 0; i < (single ? 1 : 2); ++i) {
         Vec3 center;
@@ -277,8 +286,7 @@ void bindShadowTexture(const RzContext* ctx) {
 // The frame's cascades. Program already in use.
 void setShadowUniforms(const RzContext* ctx, const ShadowUniforms& u) {
     setMatrices(u.matrices, ctx->shadowMatrix, kShadowMaps);
-    const float cs = ctx->cellSize;
-    glUniform3f(u.cascade, kCascadeSplit0 * cs, ctx->shadowReach * cs, kCascadeBlend * cs);
+    glUniform3f(u.cascade, ctx->shadowSplit0, ctx->shadowSplit1, ctx->shadowBlend);
     glUniform1i(u.onlyFar, ctx->shadowWholeTerrain ? 1 : 0);
     glUniform3f(u.offset, kShadowNormalOffset * ctx->shadowTexel[0], kShadowNormalOffset * ctx->shadowTexel[1],
                 kShadowNormalOffset * ctx->shadowTexel[2]);

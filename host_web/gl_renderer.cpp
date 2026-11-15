@@ -122,16 +122,13 @@ void gl_set_draw_distance(int tiles)
     fog_changed = true;
 }
 
-// The fog for a draw distance: it starts there (linear with the slider)
-// and is complete at end = 120 - 116 (1 - t)^k, t the slider from 0 to 1:
-// 4 at the minimum, 120 at the maximum, never more, and k such that the
-// default gives the library's own fog (30, 65).
+// The fog for a draw distance: it starts there and is complete at 1.35 times
+// that, never past 120 tiles (the library's limit).  What is drawn (terrain,
+// objects, shadows) ends where the fog does.
 static void apply_fog()
 {
-    constexpr float MIN = DRAW_DISTANCE_MIN, DEF = DRAW_DISTANCE_DEFAULT, MAX = DRAW_DISTANCE_MAX;
-    static const float k = std::log((120 - 65) / 116.0f) / std::log(1 - (DEF - MIN) / (MAX - MIN));
-    float start = (float)draw_distance, t = (start - MIN) / (MAX - MIN);
-    rzSetFog(ctx, start, 120 - 116 * std::pow(1 - t, k));
+    float start = (float)draw_distance;
+    rzSetFog(ctx, start, std::min(start * 1.35f, 120.0f));
     fog_changed = false;
 }
 
