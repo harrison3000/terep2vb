@@ -260,7 +260,7 @@ void main() {
         float r = length(vLocal);
         float n = noise(vLocal * 2.5 + vec2(vFade * 3.0, vWorld.x * 7.0));
         color = mix(vec3(0.88, 0.92, 1.0), uColor, 0.1);    // a cold white
-        alpha = (1.0 - smoothstep(0.2, 1.0, r)) * (0.4 + 0.6 * n) * sin(3.14159 * vFade) * 0.45;
+        alpha = (1.0 - smoothstep(0.2, 1.0, r)) * (0.4 + 0.6 * n) * sin(3.14159 * vFade) * 0.55;
     }
     alpha *= uAlpha;
     if (uFogOn != 0) {
@@ -291,7 +291,7 @@ const ARROW_SCALE = 1.4, ARROW_THICKNESS = 0.18;
 const FLOAT_HEIGHT = 2.5;           // tiles over the ground: the middle of the arrow, of the question mark
 const QUESTION_SIZE = 0.9;          // tiles, half the question mark's side
 const FLAG_SIZE = 1.2;              // tiles, half the flag's side (with its pole)
-const SMOKE_SPACING = 0.6;          // tiles around the foot of a cylinder between puffs
+const SMOKE_SPACING = 0.4;          // tiles around the foot of a cylinder between puffs
 const FIRE_IN = 0.4, FIRE_OUT = 0.9;   // tiles: the fire inside the ring, its flames out of it
 const QUESTION_TEXTURE_UNIT = 7;    // one the renderer does not use
 
