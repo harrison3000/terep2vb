@@ -210,7 +210,7 @@ function fillSelect(select, choices, none) {
 }
 
 async function openZip(file) {
-    $('anniversary').hidden = true;
+    $('anniversary').hidden = $('playArea').hidden = true;
     zipped = null;
     carShown = textureShown = defaultTexture = trackShown = null;
     const opened = await readGameZip(file);
@@ -236,7 +236,7 @@ async function openZip(file) {
         defaultTexture = textures && decodePcx(wasm, await textures.read());
         $('carModel').onchange();
     }
-    $('anniversary').hidden = false;
+    $('anniversary').hidden = $('playArea').hidden = false;
     await pickTrack();
 }
 
@@ -268,9 +268,11 @@ async function previewTrack() {
     canvas.hidden = !image || zipped.kind === 'map';     // a map's zip: only played
     trackPalette = image?.palette;
     trackShown = image && heights ? { heights, image } : null;
-    canvas.width = canvas.height = 384;                 // drawPcx's 256 x 256 undone
-    if (image && !(trackShown && drawTrack(canvas, heights, image, 0)))
+    fitCanvas(canvas, 2 / 3);                           // drawPcx's 256 x 256 undone too
+    if (image && !(trackShown && drawTrack(canvas, heights, image, trackView.angle, trackView.tilt, trackView.zoom))) {
+        trackShown = null;                              // no WebGL 2: flat
         drawPcx(canvas, image, image.palette, 256, 256);  // the map's colours, as the game crops them
+    }
     if (textureShown)
         drawPcx($('texturePreview'), textureShown, trackPalette || textureShown.palette);
 }
@@ -297,13 +299,70 @@ async function previewTexture() {
 // (the zip's), as in the game.
 let defaultTexture = null;
 
-function spinCar(now) {
-    if (carShown && !playing && !$('anniversary').hidden) {
-        const texture = textureShown || defaultTexture;
-        drawCar($('carPreview'), carShown, now / 2000, texture, trackPalette || texture?.palette);
+// A 3D preview's canvas the size it is shown at (the page's layout), in the
+// screen's pixels, height / width = aspect.
+function fitCanvas(canvas, aspect) {
+    const width = Math.round(canvas.clientWidth * devicePixelRatio), height = Math.round(width * aspect);
+    if (width > 0 && (canvas.width !== width || canvas.height !== height)) {
+        canvas.width = width;
+        canvas.height = height;
     }
-    if (trackShown && !playing && !$('anniversary').hidden && !$('trackPreview').hidden)
-        drawTrack($('trackPreview'), trackShown.heights, trackShown.image, now / 6000);
+}
+
+// The previews' views, turned by hand: dragged (sideways turns it, up and
+// down tilts it), zoomed by the wheel or two fingers.  Each spins on its own
+// until touched; a double click (or tap) puts it back as it was.
+function handView(canvas, tilt, tilts, speed) {
+    const view = { angle: 0, tilt, zoom: 1, spinning: true, speed }, pointers = new Map();
+    const clamp = (x, [lo, hi]) => Math.min(hi, Math.max(lo, x));
+    const apart = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    canvas.style.touchAction = 'none';
+    canvas.addEventListener('pointerdown', (e) => {
+        canvas.setPointerCapture(e.pointerId);
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        view.spinning = false;
+    });
+    canvas.addEventListener('pointermove', (e) => {
+        const p = pointers.get(e.pointerId);
+        if (!p)
+            return;
+        if (pointers.size === 1) {
+            view.angle += (e.clientX - p.x) * 0.01;
+            view.tilt = clamp(view.tilt + (e.clientY - p.y) * 0.005, tilts);
+        }
+        const before = pointers.size === 2 && apart();
+        p.x = e.clientX;
+        p.y = e.clientY;
+        if (before)
+            view.zoom = clamp(view.zoom * apart() / before, [0.5, 4]);
+    });
+    for (const type of ['pointerup', 'pointercancel'])
+        canvas.addEventListener(type, (e) => pointers.delete(e.pointerId));
+    canvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        view.zoom = clamp(view.zoom * Math.exp(-e.deltaY * 0.001), [0.5, 4]);
+    }, { passive: false });
+    canvas.addEventListener('dblclick', () => Object.assign(view, { angle: 0, tilt, zoom: 1, spinning: true }));
+    return view;
+}
+const carView = handView($('carPreview'), 0.45, [-0.8, 1.5], 1 / 2000);
+const trackView = handView($('trackPreview'), 0.6, [0.1, 1.5], 1 / 6000);
+let lastSpin = 0;
+
+function spinCar(now) {
+    for (const view of [carView, trackView])
+        if (view.spinning)
+            view.angle += (now - lastSpin) * view.speed;
+    lastSpin = now;
+    if (carShown && !playing && !$('anniversary').hidden && !$('carPreview').hidden) {
+        const texture = textureShown || defaultTexture;
+        fitCanvas($('carPreview'), 2 / 3);
+        drawCar($('carPreview'), carShown, carView.angle, texture, trackPalette || texture?.palette, carView.tilt, carView.zoom);
+    }
+    if (trackShown && !playing && !$('anniversary').hidden && !$('trackPreview').hidden) {
+        fitCanvas($('trackPreview'), 2 / 3);
+        drawTrack($('trackPreview'), trackShown.heights, trackShown.image, trackView.angle, trackView.tilt, trackView.zoom);
+    }
     requestAnimationFrame(spinCar);
 }
 requestAnimationFrame(spinCar);
@@ -769,10 +828,14 @@ loadPrefs();
 // the quality and the draw distance the OpenGL one's.
 function showRendererOptions() {
     const gl = $('renderer').value === 'webgl';
+    for (const tab of document.querySelectorAll('[data-renderer]'))
+        tab.setAttribute('aria-selected', tab.dataset.renderer === $('renderer').value);
     for (const e of document.querySelectorAll('.gl-only')) e.hidden = !gl;
     for (const e of document.querySelectorAll('.sw-only')) e.hidden = gl;
 }
 $('renderer').onchange = () => { showRendererOptions(); if (zipped) showTrack(); };
+for (const tab of document.querySelectorAll('[data-renderer]'))     // the tabs choose the renderer
+    tab.onclick = () => { $('renderer').value = tab.dataset.renderer; $('renderer').onchange(); savePrefs(); };
 showRendererOptions();
 $('distance').oninput();
 load().catch((e) => { $('status').textContent = 'Could not load terep2.wasm: ' + e; });
