@@ -65,7 +65,9 @@ them the game behaves like the original (`terep2vb` and the test host turn them 
 
 `make web` builds the game as WebAssembly (`web/terep2.wasm`, about 300 KB: clang for
 wasm32-wasip1 with the WASI libc and libc++, no Emscripten) with its own small host,
-`host_web/web_main.cpp`. The page (`web/index.html`, `web/terep2.js`: `web/` is only what is served) asks for a folder, finds the maps
+`host_web/web_main.cpp`. The page (`web/index.html`, `web/terep2.js`: `web/` is only what is served) asks for a zip (the
+30th Anniversary Edition's, known by its TEREP and Extras folders, with its cars to pick; a
+megapack's, a folder a map; or one map's, its files at the top), finds the maps
 in it and reads their files right there in the browser (nothing is uploaded), then runs the game
 on a canvas with the keyboard, physics at 120 Hz and the picture at 60 Hz as in the SDL host. The
 page needs to be served, not opened as a file:
