@@ -265,7 +265,7 @@ async function previewTrack() {
     if (track !== shown)
         return;
     const canvas = $('trackPreview');
-    canvas.hidden = !image || zipped.kind === 'map';     // a map's zip: only played
+    canvas.hidden = !image;
     trackPalette = image?.palette;
     trackShown = image && heights ? { heights, image } : null;
     fitCanvas(canvas, 2 / 3);                           // drawPcx's 256 x 256 undone too
@@ -309,39 +309,69 @@ function fitCanvas(canvas, aspect) {
     }
 }
 
-// The previews' views, turned by hand: dragged (sideways turns it, up and
-// down tilts it), zoomed by the wheel or two fingers.  Each spins on its own
-// until touched; a double click (or tap) puts it back as it was.
+// The previews' views, turned by hand: with the mouse dragged (sideways
+// turns it, up and down tilts it) and zoomed by Ctrl + the wheel (a
+// touchpad's pinch too); on a touch screen with two fingers, moved (turns,
+// tilts) and pinched (zooms), one finger scrolling the page as anywhere else.
+// Each spins on its own until touched; a double click (or tap) puts it back.
 function handView(canvas, tilt, tilts, speed) {
-    const view = { angle: 0, tilt, zoom: 1, spinning: true, speed }, pointers = new Map();
+    const view = { angle: 0, tilt, zoom: 1, spinning: true, speed };
     const clamp = (x, [lo, hi]) => Math.min(hi, Math.max(lo, x));
-    const apart = () => { const [a, b] = [...pointers.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
-    canvas.style.touchAction = 'none';
-    canvas.addEventListener('pointerdown', (e) => {
-        canvas.setPointerCapture(e.pointerId);
-        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const turn = (dx, dy) => {
+        view.angle += dx * 0.01;
+        view.tilt = clamp(view.tilt + dy * 0.005, tilts);
         view.spinning = false;
+    };
+    const zoom = (by) => {
+        view.zoom = clamp(view.zoom * by, [0.5, 4]);
+        view.spinning = false;
+    };
+
+    let mouse = null;                   // where the mouse was, while dragging
+    canvas.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch' || e.button !== 0)
+            return;
+        canvas.setPointerCapture(e.pointerId);
+        mouse = { x: e.clientX, y: e.clientY };
     });
     canvas.addEventListener('pointermove', (e) => {
-        const p = pointers.get(e.pointerId);
-        if (!p)
+        if (!mouse || e.pointerType === 'touch')
             return;
-        if (pointers.size === 1) {
-            view.angle += (e.clientX - p.x) * 0.01;
-            view.tilt = clamp(view.tilt + (e.clientY - p.y) * 0.005, tilts);
-        }
-        const before = pointers.size === 2 && apart();
-        p.x = e.clientX;
-        p.y = e.clientY;
-        if (before)
-            view.zoom = clamp(view.zoom * apart() / before, [0.5, 4]);
+        turn(e.clientX - mouse.x, e.clientY - mouse.y);
+        mouse = { x: e.clientX, y: e.clientY };
     });
     for (const type of ['pointerup', 'pointercancel'])
-        canvas.addEventListener(type, (e) => pointers.delete(e.pointerId));
+        canvas.addEventListener(type, (e) => { if (e.pointerType !== 'touch') mouse = null; });
     canvas.addEventListener('wheel', (e) => {
+        if (!e.ctrlKey)
+            return;                     // the page scrolls
         e.preventDefault();
-        view.zoom = clamp(view.zoom * Math.exp(-e.deltaY * 0.001), [0.5, 4]);
+        // a mouse wheel's notch (deltaY 100 or so, or in lines) 15%, a touchpad's pinch as it goes
+        const notch = e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50;
+        zoom(Math.exp(-(notch ? Math.sign(e.deltaY) * 15 : e.deltaY) * 0.01));
     }, { passive: false });
+
+    let fingers = null;                 // two fingers' middle and distance apart
+    const two = (e) => {
+        const [a, b] = e.touches;
+        return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2,
+            apart: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) };
+    };
+    canvas.addEventListener('touchstart', (e) => { fingers = e.touches.length === 2 ? two(e) : null; }, { passive: true });
+    canvas.addEventListener('touchmove', (e) => {
+        if (e.touches.length !== 2 || !fingers)
+            return;                     // one finger: the page scrolls
+        if (e.cancelable)
+            e.preventDefault();
+        const now = two(e);
+        turn(now.x - fingers.x, now.y - fingers.y);
+        if (fingers.apart > 0)
+            zoom(now.apart / fingers.apart);
+        fingers = now;
+    }, { passive: false });
+    for (const type of ['touchend', 'touchcancel'])
+        canvas.addEventListener(type, (e) => { fingers = e.touches.length === 2 ? two(e) : null; }, { passive: true });
+
     canvas.addEventListener('dblclick', () => Object.assign(view, { angle: 0, tilt, zoom: 1, spinning: true }));
     return view;
 }
