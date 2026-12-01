@@ -19,8 +19,8 @@
 // Each wheel: diameter d and width kWheelWidth x d, axle = r (in the front
 // ones, turned around u by the steering), kWheelSegments sides.
 //
-// Drawing: the tyre with the terrain's program in the untextured mode (lit
-// flat colour, shadows and fog for free), the faces with the objects'; no
+// Drawing: the tyre with its own program (wheel.vert/frag: the terrain's light,
+// shadows and fog, untextured, light per pixel), the faces with the objects'; no
 // culling (closed cylinder: the depth sorts it out). They cast a shadow (maps
 // 1 and 2, together with the object). One glDrawArrays per wheel (the matrix changes).
 
@@ -332,30 +332,26 @@ void drawWheelsDepth(const RzContext* ctx, const Object& o) {
     setMatrix(model, Mat4::identity());
 }
 
-// Main pass, after the objects: the tyre (side), the terrain's program
-// without texture. The faces go in drawWheelFaces. No culling (the depth sorts it out).
+// Main pass, after the objects: the tyre (side), wheel.vert/frag. The faces go in drawWheelFaces. No culling (the depth sorts it out).
 void drawWheels(RzContext* ctx, const Mat4& viewProj) {
     const Frustum f = frustumOf(viewProj);
     bool bound = false;
-    const TerrainProgram& t = ctx->terrainProgram;
+    const WheelProgram& w = ctx->wheelProgram;
     for (const Object& o : ctx->objects) {
         if (!o.alive || !o.positioned || o.wheelStaging.empty() || !objectInView(ctx, o, f)) continue;
-        if (!bound) {
-            glUseProgram(t.program);             // the frame's uniforms: renderFrame
-            glUniform1i(t.textured, 0);
-            glUniform1i(t.smooth, 1);            // tyre: per-pixel light (smooth normals)
+        if (!bound) {                            // the frame's uniforms, once (only when some wheel is seen)
+            glUseProgram(w.program);
+            setMatrix(w.viewProj, viewProj);
+            setShadowUniforms(ctx, w.shadow);
+            bindFog(ctx, w.fog);
             glDisable(GL_CULL_FACE);
             bound = true;
         }
         glBindVertexArray(o.wheelVao);
         for (int32_t i = 0; i < 4; ++i) {
-            setMatrix(t.model, o.wheelModel[i]);
+            setMatrix(w.model, o.wheelModel[i]);
             glDrawArrays(GL_TRIANGLES, o.wheelFlatFirst[i], o.wheelFlatCount[i]);
         }
-    }
-    if (bound) {                                 // restores the terrain's: flat, no model
-        glUniform1i(t.smooth, 0);
-        setMatrix(t.model, Mat4::identity());
     }
 }
 

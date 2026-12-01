@@ -432,9 +432,16 @@ struct ShadowUniforms {
 
 struct TerrainProgram {
     GLuint program = 0;
-    GLint  viewProj = -1, atlas = -1, textured = -1;
-    GLint  smooth = -1;    // per-pixel light (interpolated normal) instead of flat: wheels
-    GLint  model = -1;     // uModel: identity, except in the wheels
+    GLint  viewProj = -1, atlas = -1;
+    ShadowUniforms shadow;
+    FogUniforms    fog;
+};
+
+// The tyres' (rz_wheels.cpp): the terrain's light, shadow and fog, untextured,
+// light per pixel, each wheel placed by uModel
+struct WheelProgram {
+    GLuint program = 0;
+    GLint  viewProj = -1, model = -1;
     ShadowUniforms shadow;
     FogUniforms    fog;
 };
@@ -524,6 +531,7 @@ struct RzContext {
 
     rz::TerrainProgram terrainProgram;
     rz::ObjectProgram  objectProgram;
+    rz::WheelProgram   wheelProgram;
     rz::DepthProgram   depthProgram;
     rz::DepthProgram   objectDepthProgram;   // the objects' shadow (position from the block)
     rz::WallProgram    wallProgram;
@@ -633,6 +641,7 @@ struct RzContext {
     // Texture of the objects with no texture of their own (or whose loading
     // failed): the generated chequerboard or rzLoadFallbackTexture's PCX
     rz::GLuint fallbackTex = 0;
+    rz::GLuint fallbackAtlasTex = 0;   // the terrain's atlas when the map's is missing (one chequered layer)
     bool       hasFallbackPalette = false;   // false: the generated chequerboard (solid colours: the atlas's palette)
     uint8_t    fallbackPalette[768];         // RGB of the fallback's PCX palette
     bool       fallbackGlass = false;        // the fallback has glass texels
@@ -829,6 +838,7 @@ inline int32_t recordError(RzContext* ctx, const char* function, int32_t err) {
 // A program by the names of its shaders in web/shaders.js ("terrain.vert", ...)
 GLuint linkProgram(const char* vertexName, const char* fragmentName);
 bool   createTerrainHolesProgram(RzContext* ctx);   // the terrain's variant with discard (rz_render.cpp)
+bool   createFallbackAtlas(RzContext* ctx);          // rz_texture.cpp
 
 // rz_render.cpp: fog (program already in use)
 void initFogUniforms(GLuint program, FogUniforms& u);

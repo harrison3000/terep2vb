@@ -77,6 +77,7 @@ void startPrograms(const RzContext* ctx) {
         { "depth.vert", "depth.frag" },     { "object_depth.vert", "depth.frag" },
         { "wall.vert", "wall.frag" },       { "glass.vert", "glass.frag" },
         { "sprite.vert", "sprite.frag" },   { "sky.vert", "sky.frag" },
+        { "wheel.vert", "wheel.frag" },
     };
     g_pendingCount = 0;
     for (const auto& names : kPrograms) g_pending[g_pendingCount++] = startProgram(names[0], names[1]);
@@ -130,13 +131,8 @@ void initLightUniforms(GLuint program) {
 void initTerrainProgram(TerrainProgram& t) {
     t.viewProj = glGetUniformLocation(t.program, "uViewProj");
     t.atlas    = glGetUniformLocation(t.program, "uAtlas");
-    t.textured = glGetUniformLocation(t.program, "uTextured");
-    t.smooth   = glGetUniformLocation(t.program, "uSmooth");
-    t.model    = glGetUniformLocation(t.program, "uModel");
     glUseProgram(t.program);
     glUniform1i(t.atlas, kUnitAtlas);
-    glUniform1i(t.smooth, 0);
-    setMatrix(t.model, Mat4::identity());
     initShadowUniforms(t.program, t.shadow);
     initFogUniforms(t.program, t.fog);
     initLightUniforms(t.program);
@@ -164,6 +160,16 @@ bool createRenderer(RzContext* ctx) {
     t.program = linkProgram("terrain.vert", "terrain.frag");
     if (!t.program) return false;
     initTerrainProgram(t);
+    if (!createFallbackAtlas(ctx)) return false;
+
+    WheelProgram& w = ctx->wheelProgram;
+    w.program = linkProgram("wheel.vert", "wheel.frag");
+    if (!w.program) return false;
+    w.viewProj = glGetUniformLocation(w.program, "uViewProj");
+    w.model    = glGetUniformLocation(w.program, "uModel");
+    initShadowUniforms(w.program, w.shadow);      // leaves it in use
+    initFogUniforms(w.program, w.fog);
+    initLightUniforms(w.program);
 
     ObjectProgram& o = ctx->objectProgram;
     o.program = linkProgram("object.vert", "object.frag");
@@ -229,6 +235,8 @@ void destroyRenderer(RzContext* ctx) {
     g_pendingCount = 0;
     if (ctx->terrainProgram.program) glDeleteProgram(ctx->terrainProgram.program);
     if (ctx->terrainHolesProgram.program) glDeleteProgram(ctx->terrainHolesProgram.program);
+    if (ctx->wheelProgram.program) glDeleteProgram(ctx->wheelProgram.program);
+    if (ctx->fallbackAtlasTex) glDeleteTextures(1, &ctx->fallbackAtlasTex);
     if (ctx->splitIbo) glDeleteBuffers(1, &ctx->splitIbo);
     if (ctx->objectProgram.program) glDeleteProgram(ctx->objectProgram.program);
     if (ctx->terrainVao) glDeleteVertexArrays(1, &ctx->terrainVao);
@@ -284,7 +292,6 @@ void renderFrame(RzContext* ctx) {
             setMatrix(h.viewProj, viewProj);
             setShadowUniforms(ctx, h.shadow);
             bindFog(ctx, h.fog);
-            glUniform1i(h.textured, 1);
         }
         const TerrainProgram& t = ctx->terrainProgram;
         glUseProgram(t.program);
@@ -294,10 +301,8 @@ void renderFrame(RzContext* ctx) {
     }
 
     if (ctx->hasTerrain()) {
-        const TerrainProgram& t = ctx->terrainProgram;
-        const bool textured = ctx->hasAtlas && ctx->hasTileMap;
-        glUniform1i(t.textured, textured ? 1 : 0);
-        glBindTexture(GL_TEXTURE_2D_ARRAY, textured ? ctx->atlasTex : 0);
+        const bool textured = ctx->hasAtlas && ctx->hasTileMap;   // otherwise the fallback atlas (createFallbackAtlas)
+        glBindTexture(GL_TEXTURE_2D_ARRAY, textured ? ctx->atlasTex : ctx->fallbackAtlasTex);
 
         glEnable(GL_CULL_FACE);                   // terrain: only the top face
         glCullFace(GL_BACK);
@@ -307,7 +312,7 @@ void renderFrame(RzContext* ctx) {
 
     profPhase("cars");
     drawObjects(ctx, viewProj);
-    drawWheels(ctx, viewProj);                    // the wheels' tyres: the terrain's program, without texture
+    drawWheels(ctx, viewProj);                    // the wheels' tyres: wheel.vert/frag
     drawWheelFaces(ctx, viewProj);                // the wheels' faces: the objects' program, textured
     profPhase("effects");
     drawSky(ctx);                                 // sun or moon, clouds: only the pixels nothing opaque covered

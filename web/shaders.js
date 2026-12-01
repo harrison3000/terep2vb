@@ -20,99 +20,41 @@ float faceLight(float ndotl) {
 }
 `;
 
-export const shaders = {
-
-// Terrain: mesh built on the CPU at loading (rz_terrain.cpp), a vertex per
-// triangle corner, with the triangle's colour (no light), (u, v, block) and
-// the face's normal. Flat light by the angle to the light (faceLight), per triangle
-// (the three vertices have the same normal; `flat` takes the last one's).
-'terrain.vert': `layout(location = 0) in vec3 aPosition;
-layout(location = 1) in vec4 aColor;      // B, G, R, 0 normalised
-layout(location = 2) in vec4 aUvLayer;    // u, v in {0, 1}; block 0..255; -
-layout(location = 3) in vec4 aNormal;     // the face's normal (10 bits per axis)
-uniform mat4 uViewProj;
-uniform mat4 uModel;                      // identity; wheels: each wheel's position/turn
+// What the terrain's and the tyres' shaders share: the shadow's coordinates
+// (vertex) and reading the cascades (fragment), and the fog.
+const shadowVertGLSL = `
 uniform mat4 uShadowMatrix[3];            // light: cascades 0, 1 and 2
 uniform vec3 uShadowOffset;               // normal offset of each cascade (world)
-uniform vec3  uLight;                     // direction to the light (normalised)
-${lightGLSL}
-flat out vec3  vColor;                    // the triangle's base colour, WITHOUT light
-flat out int   vLayer;
-flat out float vLight;                    // the triangle's flat light, kShade..1
-out float vLightSmooth;                   // the same light, interpolated (normals per vertex): wheels
-out vec2 vUV;
 out vec3 vShadow0;
 #if CASCADES == 3
 out vec3 vShadow1, vShadow2;
 #endif
-out vec3 vWorld;                          // for the fog
-out float vNdotL;                         // normal · light (shadow at the terminator)
-
-void main() {
-    vec3 n = normalize(mat3(uModel) * aNormal.xyz);
-    vNdotL = dot(n, uLight);
-    vLight = faceLight(vNdotL);
-    vLightSmooth = vLight;
-    vColor = aColor.bgr;
-    vUV    = aUvLayer.xy;
-    vLayer = int(aUvLayer.z);
-    vec4 world = uModel * vec4(aPosition, 1.0);
-    // Normal offset: reads the shadow map at a point pushed along the normal, the
-    // more the lower the light (the acne goes without the shadow coming loose)
-    vec3 push = n * clamp(1.0 - vNdotL, 0.0, 1.0);
+// Normal offset: reads the shadow map at a point pushed along the normal, the
+// more the lower the light (the acne goes without the shadow coming loose)
+void shadowCoords(vec4 world, vec3 n, float ndotl) {
+    vec3 push = n * clamp(1.0 - ndotl, 0.0, 1.0);
     vShadow0 = (uShadowMatrix[0] * (world + vec4(push * uShadowOffset.x, 0.0))).xyz * 0.5 + 0.5;
 #if CASCADES == 3
     vShadow1 = (uShadowMatrix[1] * (world + vec4(push * uShadowOffset.y, 0.0))).xyz * 0.5 + 0.5;
     vShadow2 = (uShadowMatrix[2] * (world + vec4(push * uShadowOffset.z, 0.0))).xyz * 0.5 + 0.5;
 #endif
-    vWorld = world.xyz;
-    gl_Position = uViewProj * world;
 }
-`,
+`;
 
-// Fixed filter, sampler state only: nearest within the mipmap level and
-// linear blending between levels (GL_NEAREST_MIPMAP_LINEAR); textureGrad with the
-// derivatives taken before the fog's branch.
-// The colour (texel or flat) is multiplied by the triangle's light (faceLight);
-// in the cast shadow, by kShade.
-// The output has alpha 0 (the canvas is opaque: alpha false in webgl.js).
-'terrain.frag': `precision highp float;
-precision highp int;
-precision highp sampler2DArray;
-precision highp sampler2DArrayShadow;
-flat in vec3  vColor;                     // base colour, no light
-flat in int   vLayer;
-flat in float vLight;
-in float vLightSmooth;
-in vec2 vUV;
+// Needs vWorld (world position) in the fragment shader.
+const shadowFragGLSL = `
 in vec3 vShadow0;
 #if CASCADES == 3
 in vec3 vShadow1, vShadow2;
 #endif
-in vec3 vWorld;
-in float vNdotL;
-
 // Terminator: with the light grazing or from behind (n · l near 0 or negative)
 // the face goes into the shadow for good, instead of alternating light/shadow by
 // the map's resolution; the direct light there is almost zero, so the change is smooth.
 uniform float uShadowTerminator;
-
-// Fog: smoothstep of the distance to uFogOrigin between uFogStart and uFogEnd, in
-// the colour uFogColor (the background's).
-uniform int   uFogOn;
-uniform float uFogStart, uFogEnd;
-uniform vec3  uFogColor;
 uniform vec3  uEye;
-uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
-
-uniform sampler2DArray  uAtlas;
 uniform sampler2DArrayShadow uShadow;     // the three cascades, one per layer
 uniform vec3  uCascade;                   // end of cascade 0, end of 1, transition band (world)
 uniform int   uCascadeOnlyFar;            // overview: only cascade 2
-uniform int   uTextured;
-uniform int   uSmooth;                    // 1: per-pixel light (vLightSmooth), for the wheels
-${lightGLSL}
-out vec4 fragColor;
 
 // Shadow: 1 lit, 0 in the shadow. Outside a map's box, it does not shade.
 // sampler2DArrayShadow with GL_LINEAR: the hardware's 2x2 PCF. textureGrad with
@@ -150,13 +92,75 @@ float shadowTerm() {
     return shadowLit(2.0, vShadow2);
 }
 #endif
+`;
 
+// Fog: smoothstep of the distance to uFogOrigin between uFogStart and uFogEnd, in
+// the colour uFogColor (the background's). Needs vWorld.
+const fogGLSL = `
+uniform int   uFogOn;
+uniform float uFogStart, uFogEnd;
+uniform vec3  uFogColor;
+uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
 // Fog factor (0 clear, 1 only fog)
 float fogFactor() {
     if (uFogOn == 0) return 0.0;
     return smoothstep(uFogStart, uFogEnd, length(vWorld - uFogOrigin));
 }
+`;
 
+export const shaders = {
+
+// Terrain: mesh built on the CPU at loading (rz_terrain.cpp), a vertex per
+// triangle corner, with (u, v, block) and the face's normal (the vertex's
+// colour, attribute 1, is the tyres'). Always textured: without a map's atlas,
+// the renderer binds a fallback one (rz_render.cpp). Flat light by the angle to
+// the light (faceLight), per triangle (the three vertices have the same normal;
+// `flat` takes the last one's).
+'terrain.vert': `layout(location = 0) in vec3 aPosition;
+layout(location = 2) in vec4 aUvLayer;    // u, v in {0, 1}; block 0..255; -
+layout(location = 3) in vec4 aNormal;     // the face's normal (10 bits per axis)
+uniform mat4 uViewProj;
+uniform vec3  uLight;                     // direction to the light (normalised)
+${lightGLSL}
+${shadowVertGLSL}
+flat out int   vLayer;
+flat out float vLight;                    // the triangle's flat light, kShade..1
+out vec2 vUV;
+out vec3 vWorld;                          // for the fog
+out float vNdotL;                         // normal · light (shadow at the terminator)
+
+void main() {
+    vec3 n = normalize(aNormal.xyz);      // packNormal: 10 bits per axis
+    vNdotL = dot(n, uLight);
+    vLight = faceLight(vNdotL);
+    vUV    = aUvLayer.xy;
+    vLayer = int(aUvLayer.z);
+    vec4 world = vec4(aPosition, 1.0);
+    shadowCoords(world, n, vNdotL);
+    vWorld = world.xyz;
+    gl_Position = uViewProj * world;
+}
+`,
+
+// Fixed filter, sampler state only: nearest within the mipmap level and
+// linear blending between levels (GL_NEAREST_MIPMAP_LINEAR); textureGrad with the
+// derivatives taken before the fog's branch.
+// The texel is multiplied by the triangle's light (faceLight); in the cast shadow, by kShade.
+// The output has alpha 0 (the canvas is opaque: alpha false in webgl.js).
+'terrain.frag': `precision highp float;
+precision highp int;
+precision highp sampler2DArray;
+precision highp sampler2DArrayShadow;
+flat in int   vLayer;
+flat in float vLight;
+in vec2 vUV;
+in vec3 vWorld;
+in float vNdotL;
+uniform sampler2DArray  uAtlas;
+${lightGLSL}
+${shadowFragGLSL}
+${fogGLSL}
+out vec4 fragColor;
 
 void main() {
     // Derivatives before any branch: the fog leaves early in some of the pixels
@@ -168,14 +172,7 @@ void main() {
     }
     float lit   = smoothstep(0.0, uShadowTerminator, vNdotL);
     if (lit > 0.0) lit *= shadowTerm();                     // turned from the light: no need to read the map
-    float base  = (uSmooth != 0) ? vLightSmooth : vLight;   // per pixel in the wheels, flat elsewhere
-    float light = mix(kShade, base, lit);
-    vec3 color;
-    if (uTextured == 0) {
-        color = vColor * light;                             // vColor is the base colour, no light
-        fragColor = vec4(mix(color, uFogColor, fog), 0.0);
-        return;
-    }
+    float light = mix(kShade, vLight, lit);
     vec3 uvw = vec3(vUV, float(vLayer));
     vec4 tex = textureGrad(uAtlas, uvw, dUVx, dUVy);         // nearest in the level, linear between levels
 #ifdef TERRAIN_HOLES
@@ -183,9 +180,55 @@ void main() {
     // it (RzContext::blockClass): a discard turns off early-Z for every pixel
     if (tex.a < 0.5) discard;
 #endif
-    vec3 texel = tex.rgb;
-    color = texel * light;
-    fragColor = vec4(mix(color, uFogColor, fog), 0.0);
+    fragColor = vec4(mix(tex.rgb * light, uFogColor, fog), 0.0);
+}
+`,
+
+// Tyres (rz_wheels.cpp): each wheel's mesh in its own frame (TerrainVertex, the
+// colour in attribute 1, smooth normals), placed by uModel; light per pixel
+// (the normals interpolated), no texture.
+'wheel.vert': `layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec4 aColor;      // B, G, R, 0 normalised
+layout(location = 3) in vec4 aNormal;     // the vertex's normal (10 bits per axis)
+uniform mat4 uViewProj;
+uniform mat4 uModel;                      // the wheel's position and turn
+uniform vec3  uLight;                     // direction to the light (normalised)
+${lightGLSL}
+${shadowVertGLSL}
+flat out vec3 vColor;                     // the base colour, no light
+out float vLight;                         // light by the angle, interpolated
+out vec3 vWorld;
+out float vNdotL;
+
+void main() {
+    vec3 n = normalize(mat3(uModel) * aNormal.xyz);
+    vNdotL = dot(n, uLight);
+    vLight = faceLight(vNdotL);
+    vColor = aColor.bgr;
+    vec4 world = uModel * vec4(aPosition, 1.0);
+    shadowCoords(world, n, vNdotL);
+    vWorld = world.xyz;
+    gl_Position = uViewProj * world;
+}
+`,
+
+'wheel.frag': `precision highp float;
+precision highp int;
+precision highp sampler2DArrayShadow;
+flat in vec3 vColor;
+in float vLight;
+in vec3 vWorld;
+in float vNdotL;
+${lightGLSL}
+${shadowFragGLSL}
+${fogGLSL}
+out vec4 fragColor;
+
+void main() {
+    float fog = fogFactor();
+    float lit = smoothstep(0.0, uShadowTerminator, vNdotL);
+    if (lit > 0.0 && fog < 1.0) lit *= shadowTerm();
+    fragColor = vec4(mix(vColor * mix(kShade, vLight, lit), uFogColor, fog), 0.0);
 }
 `,
 

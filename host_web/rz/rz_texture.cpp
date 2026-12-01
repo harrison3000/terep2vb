@@ -201,6 +201,26 @@ bool createFallbackTexture(RzContext* ctx) {
     return true;
 }
 
+// The terrain's atlas when there is no map's one (rzLoadTileAtlas failed, or no
+// tile map): a single chequered layer, which every block reads (the layer is
+// clamped), no mipmaps. The terrain's shader is then the same, always textured.
+bool createFallbackAtlas(RzContext* ctx) {
+    constexpr int32_t kSide = 16, kCell = 8;
+    uint32_t texels[kSide * kSide];
+    for (int32_t y = 0; y < kSide; ++y)
+        for (int32_t x = 0; x < kSide; ++x)
+            texels[y * kSide + x] = rgbaTexel(((x / kCell) + (y / kCell)) % 2 == 0 ? kFallbackColorA : kFallbackColorB, 255);
+    if (!ctx->fallbackAtlasTex) glGenTextures(1, &ctx->fallbackAtlasTex);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, ctx->fallbackAtlasTex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, kSide, kSide, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAX_LEVEL, 0);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+    return true;
+}
+
 } // namespace rz
 
 using namespace rz;

@@ -27,7 +27,7 @@ A web-only copy of renderizeitor (github.com/harrison3000/renderizeitor), compil
 | `rz_border.cpp` | the world past the map: "skirt" (generated terrain continuation with noise, bands of coarser LOD) and the boundary wall |
 | `rz_shadow.cpp` | cascaded shadow maps: cascades 0/1 (terrain + objects every frame), 2 (terrain only, redone when the eye moves far); "overview" mode = one map of the whole terrain; texel snapping |
 | `rz_object.cpp` | objects (cars): convex polygons fanned into triangles, VBOs, `prepareObjects` (upload of moved vertices, culling by fog and frustum), `drawObjects`, `drawObjectsDepth`, decals |
-| `rz_wheels.cpp` | wheels: tyre mesh per wheel built once, a matrix per frame; textured faces |
+| `rz_wheels.cpp` | wheels: tyre mesh per wheel built once, a matrix per frame, own program (`wheel.vert/frag`); textured faces with the objects' program |
 | `rz_glass.cpp` | translucent grey polygons: multiplicative filter + specular, one pass, no sorting |
 | `rz_sprites.cpp` | smoke/debris quads (instanced), noise array texture |
 | `rz_sky.cpp` | full-screen triangle at max depth: sun/moon, clouds |
@@ -48,7 +48,10 @@ Then, on the page: `checkpointsAfterFrame` draws markers in the same context.
 
 ## Shaders (`web/shaders.js`)
 
-Pairs used: terrain, object, depth, object_depth (+depth.frag), wall, glass, sprite, sky.
+Pairs used: terrain, wheel (the tyres), object, depth, object_depth (+depth.frag), wall, glass, sprite, sky.
+The terrain's and the tyres' share their shadow and fog code as JS snippets (`shadowVertGLSL`,
+`shadowFragGLSL`, `fogGLSL`). The terrain is always textured: without the map's atlas it
+binds `fallbackAtlasTex` (one chequered layer).
 `CASCADES` define: 3 (high) or 1 (medium/low). Lighting is simple: full light up to 45° from
 the light, then darker down to a shade level; fog by distance from a fog origin; PCF shadow
 lookups in a `sampler2DArrayShadow`.
