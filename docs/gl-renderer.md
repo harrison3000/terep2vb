@@ -40,7 +40,7 @@ A web-only copy of renderizeitor (github.com/harrison3000/renderizeitor), compil
 |---|---|
 | prepare | `updateCamera`, `prepareObjects` (vertex uploads, culling) |
 | shadows | `renderShadowMaps`: depth passes into the cascade layers (terrain LOD meshes + objects + wheels) |
-| terrain | clear, per-frame uniforms of the opaque programs, `drawTerrain` (visible chunks, up to the fog's end), `drawSkirt` |
+| terrain | clear, per-frame uniforms of the opaque programs, `drawTerrain` (visible chunks, up to the fog's end; opaque blocks without discard, then blocks with transparent texels with the `TERRAIN_HOLES` variant, see `RzContext::blockClass`), `drawSkirt` |
 | cars | `drawObjects`, `drawWheels`, `drawWheelFaces` |
 | effects | `drawSky`, `drawGlass`, `drawTexturedGlass`, `drawSprites`, `drawWall` |
 

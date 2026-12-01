@@ -22,7 +22,7 @@ struct PendingProgram {
 constexpr int32_t kMaxPending = 9;
 PendingProgram g_pending[kMaxPending];      // one context at a time
 int32_t g_pendingCount = 0;
-char g_defines[64];                         // the #defines of the context being created
+char g_defines[96];                         // the #defines of the context being created
 
 GLuint startShader(GLenum type, const char* name) {
     GLuint shader = glCreateShader(type);
@@ -126,11 +126,8 @@ void initLightUniforms(GLuint program) {
     glUniform3f(glGetUniformLocation(program, "uLight"), l.x, l.y, l.z);
 }
 
-bool createRenderer(RzContext* ctx) {
-    startPrograms(ctx);
-    TerrainProgram& t = ctx->terrainProgram;
-    t.program = linkProgram("terrain.vert", "terrain.frag");
-    if (!t.program) return false;
+// The terrain program's uniforms (t.program linked)
+void initTerrainProgram(TerrainProgram& t) {
     t.viewProj = glGetUniformLocation(t.program, "uViewProj");
     t.atlas    = glGetUniformLocation(t.program, "uAtlas");
     t.textured = glGetUniformLocation(t.program, "uTextured");
@@ -143,6 +140,30 @@ bool createRenderer(RzContext* ctx) {
     initShadowUniforms(t.program, t.shadow);
     initFogUniforms(t.program, t.fog);
     initLightUniforms(t.program);
+}
+
+// The terrain's variant with discard, for the blocks with transparent texels
+// (RzContext::blockClass): compiled now, when a map first needs it
+bool createTerrainHolesProgram(RzContext* ctx) {
+    char defines[sizeof(g_defines) + 32];
+    std::snprintf(defines, sizeof(defines), "%s#define TERRAIN_HOLES\n", g_defines);
+    char saved[sizeof(g_defines)];
+    std::memcpy(saved, g_defines, sizeof(saved));
+    std::snprintf(g_defines, sizeof(g_defines), "%s", defines);
+    TerrainProgram& t = ctx->terrainHolesProgram;
+    t.program = finishProgram(startProgram("terrain.vert", "terrain.frag"));
+    std::memcpy(g_defines, saved, sizeof(saved));
+    if (!t.program) return false;
+    initTerrainProgram(t);
+    return true;
+}
+
+bool createRenderer(RzContext* ctx) {
+    startPrograms(ctx);
+    TerrainProgram& t = ctx->terrainProgram;
+    t.program = linkProgram("terrain.vert", "terrain.frag");
+    if (!t.program) return false;
+    initTerrainProgram(t);
 
     ObjectProgram& o = ctx->objectProgram;
     o.program = linkProgram("object.vert", "object.frag");
@@ -207,6 +228,8 @@ void destroyRenderer(RzContext* ctx) {
     }
     g_pendingCount = 0;
     if (ctx->terrainProgram.program) glDeleteProgram(ctx->terrainProgram.program);
+    if (ctx->terrainHolesProgram.program) glDeleteProgram(ctx->terrainHolesProgram.program);
+    if (ctx->splitIbo) glDeleteBuffers(1, &ctx->splitIbo);
     if (ctx->objectProgram.program) glDeleteProgram(ctx->objectProgram.program);
     if (ctx->terrainVao) glDeleteVertexArrays(1, &ctx->terrainVao);
     if (ctx->terrainVbo) glDeleteBuffers(1, &ctx->terrainVbo);
@@ -229,6 +252,7 @@ void renderFrame(RzContext* ctx) {
     ctx->lastViewProj = viewProj;
 
     prepareObjects(ctx);
+    updateTerrainSplit(ctx);                      // only when a quad changed class (loading)
     profPhase("shadows");
     renderShadowMaps(ctx);
 
@@ -253,6 +277,14 @@ void renderFrame(RzContext* ctx) {
         if (ctx->decalCount) {                    // projected discs (rzSetObjectDecals); the count: setObjectDecals
             glUniform4fv(o.decal, ctx->decalCount, ctx->decals);
             glUniform3fv(o.decalColor, ctx->decalCount, ctx->decalColors);
+        }
+        const TerrainProgram& h = ctx->terrainHolesProgram;
+        if (h.program && !ctx->splitHoles.empty()) {   // the blocks with holes' (drawTerrain)
+            glUseProgram(h.program);
+            setMatrix(h.viewProj, viewProj);
+            setShadowUniforms(ctx, h.shadow);
+            bindFog(ctx, h.fog);
+            glUniform1i(h.textured, 1);
         }
         const TerrainProgram& t = ctx->terrainProgram;
         glUseProgram(t.program);

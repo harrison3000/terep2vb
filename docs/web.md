@@ -60,4 +60,4 @@ functions.
 
 `QUALITIES` in `terep2.js` (canvas resolution) + `gl_start` in `gl_renderer.cpp` (shadow map
 size, cascades, reach): high = 3 cascades of 2048 at full resolution; medium = 1 of 2048 up to 25
-tiles at 0.75 resolution (default on touch screens); low = 1 of 512 up to 20 tiles at 0.5.
+tiles at 0.75 resolution; low = 1 of 512 up to 20 tiles at 0.5.

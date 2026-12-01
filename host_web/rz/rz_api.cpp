@@ -152,6 +152,15 @@ int32_t rzLoadTileAtlas(RzContext* ctx, const uint8_t* pcx, int32_t size) {
     for (int32_t y = 0; y < kAtlasSize; ++y)
         std::memcpy(indices.data() + y * kAtlasSize, img.pixels.data() + size_t(y) * size_t(img.width), size_t(kAtlasSize));
     const uint8_t* paletteRGB = img.palette.data();
+    for (int32_t b = 0; b < kMaxTiles; ++b) {         // each block's transparency (the terrain's split)
+        int32_t holes = 0;
+        const int32_t bx = (b % (kAtlasSize / kTileSize)) * kTileSize, by = (b / (kAtlasSize / kTileSize)) * kTileSize;
+        for (int32_t y = 0; y < kTileSize; ++y)
+            for (int32_t x = 0; x < kTileSize; ++x)
+                holes += indices[size_t(by + y) * kAtlasSize + size_t(bx + x)] == kTransparentIndex;
+        ctx->blockClass[b] = holes == 0 ? kBlockOpaque : holes == kTileSize * kTileSize ? kBlockEmpty : kBlockHoles;
+    }
+    ctx->splitDirty = true;
 
     // 256 blocks x (256 + 64 + 16 + 4 + 1) texels, by level; temporary, for loading
     constexpr int32_t kTexels = kMaxTiles * 341;

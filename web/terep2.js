@@ -881,7 +881,7 @@ addEventListener('drop', (e) => {
         $('status').textContent = 'Drop a zip: the 30th Anniversary Edition\'s, a megapack\'s or a map\'s.';
 });
 $('distance').oninput = () => { $('distanceText').textContent = $('distance').value + ' tiles'; };
-$('quality').value = touchScreen ? 'medium' : 'high';    // a phone's GPU: until something else is chosen
+$('quality').value = 'high';      // until something else is chosen
 loadPrefs();
 // Only the options of the chosen renderer: the scale is the software one's,
 // the quality and the draw distance the OpenGL one's.

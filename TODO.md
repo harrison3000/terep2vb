@@ -16,3 +16,17 @@
       0.1 tile over the ground; leaving it with F3 keeps the camera there).
 
 Out of scope here: widescreen (only in the new renderer).
+
+## Performance notes (WebGL)
+
+- Terrain GPU time barely followed the draw distance: it is fragment-bound (the near terrain
+  covers most of the screen), and the `discard` of `terrain.frag` turned off early-Z for every
+  pixel (~40% of the terrain's time). Done: the blocks are split by transparency
+  (`RzContext::blockClass`), only those with transparent texels go through the variant with
+  discard, and only in the maps that use them. Not tried yet: sorting the chunks front to back
+  now that early-Z works; mediump; fewer varyings (the experiments are in
+  build/experimentos-terreno.patch, outside git).
+- CPU time has fewer spikes while a touch button is held, even with the physics paused: the
+  page does nothing more then (`holdButton` only sends the key), so it is most likely the
+  OS's/browser's input boost (CPU clock raised during touch), the spikes the clock going down
+  when idle. Worth keeping in mind when measuring on a phone.

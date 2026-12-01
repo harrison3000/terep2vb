@@ -178,7 +178,11 @@ void main() {
     }
     vec3 uvw = vec3(vUV, float(vLayer));
     vec4 tex = textureGrad(uAtlas, uvw, dUVx, dUVy);         // nearest in the level, linear between levels
-    if (tex.a < 0.5) discard;                                // the PCX's index 255: transparent
+#ifdef TERRAIN_HOLES
+    // the PCX's index 255: transparent. Only in the variant for the blocks that have
+    // it (RzContext::blockClass): a discard turns off early-Z for every pixel
+    if (tex.a < 0.5) discard;
+#endif
     vec3 texel = tex.rgb;
     color = texel * light;
     fragColor = vec4(mix(color, uFogColor, fog), 0.0);

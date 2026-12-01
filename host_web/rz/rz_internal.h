@@ -213,6 +213,8 @@ constexpr float   kCascadeSizeStep    = 1.1f;   // boxes 0 and 1: size in steps 
 
 // Textures: 16x16 blocks in an array texture (one layer per block), with
 // mipmaps 16, 8, 4, 2, 1 made at loading (2x2 average, as in the software one).
+// Atlas blocks by transparency (RzContext::blockClass)
+constexpr uint8_t kBlockOpaque = 0, kBlockEmpty = 1, kBlockHoles = 2;
 constexpr int32_t kTileSize      = 16;
 constexpr int32_t kMipLevels     = 5;
 constexpr int32_t kMaxTiles      = 256;                         // the index is a byte
@@ -596,6 +598,20 @@ struct RzContext {
         float   yMin = 0.0f, yMax = 0.0f;
     };
     TerrainChunk terrainChunks[rz::kChunkCount];    // row-major, chunk (x, z) at z · kChunksPerSide + x
+    // Blocks with transparent texels (index 255; trees, in the few maps that have them):
+    // the main terrain program has no discard (a discard turns off early-Z for every
+    // pixel), so the quads are drawn through an index buffer over the VBO above, by
+    // class of their block (rzLoadTileAtlas): opaque ones with that program, chunk by
+    // chunk; those with some transparent texels after them, with the variant with
+    // discard (terrainHolesProgram, compiled only when the map uses such a block); the
+    // all transparent ones not at all. The shadow maps still take every quad as opaque.
+    uint8_t    blockClass[256] = {};        // kBlockOpaque, kBlockEmpty, kBlockHoles
+    rz::TerrainProgram terrainHolesProgram;
+    rz::GLuint splitIbo = 0;
+    bool       splitDirty = true;           // a quad changed class (or the whole mesh): indices to redo
+    int32_t    opaqueFirst[rz::kChunkCount] = {}, opaqueCount[rz::kChunkCount] = {};   // indices per chunk
+    int32_t    holesFirst[rz::kChunkCount] = {}, holesCount[rz::kChunkCount] = {};
+    std::vector<uint32_t> splitIndices, splitHoles;                // staging (rebuilt when splitDirty)
     // The shadow maps' terrain: the positions, and per level of detail the indices in chunks
     rz::GLuint depthVbo = 0, depthVao[rz::kDepthLevels] = {}, depthIbo[rz::kDepthLevels] = {};
     int32_t    depthFirst[rz::kDepthLevels][rz::kChunkCount] = {};   // each chunk's indices in the buffer: the first, how many
@@ -714,6 +730,7 @@ bool updateTerrain(RzContext* ctx);         // rzUpdateTerrain: only what change
 // the neighbours in the VBO; withFog: also only those that start before the
 // end of the fog. Program and uniforms already set.
 void drawTerrain(const RzContext* ctx, const Mat4& matrix, bool withFog);
+void updateTerrainSplit(RzContext* ctx);    // the opaque/holes index buffer, when a quad changed class
 void drawTerrainDepth(const RzContext* ctx, const Mat4& matrix, int32_t level);   // the chunks in a shadow map
 void refreshTerrainDepth(RzContext* ctx);
 void destroyTerrainDepth(RzContext* ctx);
@@ -811,6 +828,7 @@ inline int32_t recordError(RzContext* ctx, const char* function, int32_t err) {
 // rz_render.cpp
 // A program by the names of its shaders in web/shaders.js ("terrain.vert", ...)
 GLuint linkProgram(const char* vertexName, const char* fragmentName);
+bool   createTerrainHolesProgram(RzContext* ctx);   // the terrain's variant with discard (rz_render.cpp)
 
 // rz_render.cpp: fog (program already in use)
 void initFogUniforms(GLuint program, FogUniforms& u);

@@ -240,6 +240,9 @@ void buildQuads(RzContext* ctx, int32_t c0, int32_t r0, int32_t c1, int32_t r1) 
         for (int32_t c = c0; c <= c1; ++c) {
             TerrainVertex* v = ctx->terrainStaging.data() + quadVertex(ctx, c, r);
             const uint8_t layer = ctx->tileMap.empty() ? 0 : ctx->tileMap[r * kGridSize + c];
+            // the split's indices: only when the quad changes class (the ice: another
+            // opaque block, or only the height, leaves them as they are)
+            if (ctx->blockClass[v->layer] != ctx->blockClass[layer]) ctx->splitDirty = true;
             for (const auto& tri : kCorners) {
                 Vec3 p[3];
                 int32_t sum = 0;
@@ -499,6 +502,7 @@ void drawTerrainDepth(const RzContext* ctx, const Mat4& matrix, int32_t level) {
 bool buildTerrainMesh(RzContext* ctx) {
     ctx->terrainStaging.resize(size_t(kTriangleCount) * 3);   // loading: allocates the first time
     layoutChunks(ctx);
+    ctx->splitDirty = true;
     for (int32_t cz = 0; cz < kChunksPerSide; ++cz)
         for (int32_t cx = 0; cx < kChunksPerSide; ++cx) chunkBounds(ctx, cx, cz);
     buildQuads(ctx, 0, 0, kLastQuad, kLastQuad);
@@ -514,6 +518,7 @@ bool buildTerrainMesh(RzContext* ctx) {
 bool rebuildTerrainTiles(RzContext* ctx) {
     ctx->terrainStaging.resize(size_t(kTriangleCount) * 3);
     layoutChunks(ctx);
+    ctx->splitDirty = true;
     buildQuads(ctx, 0, 0, kLastQuad, kLastQuad);
     uploadAll(ctx);
     rebuildSkirtMesh(ctx);
@@ -579,37 +584,93 @@ bool updateTerrain(RzContext* ctx) {
     return true;                // no glGetError: called in the game, and in WebGL it waits for the GPU
 }
 
+// The index buffer of the split (RzContext::blockClass): per chunk its opaque quads,
+// then, after all of them, per chunk the quads with holes. Redone whole when a quad
+// changed class (loading; in the game only if the ice turns into a block of another
+// class, which no map does). Without a texture atlas or tile map, all opaque.
+void updateTerrainSplit(RzContext* ctx) {
+    if (!ctx->splitDirty || ctx->terrainStaging.empty()) return;
+    ctx->splitDirty = false;
+    const bool textured = ctx->hasAtlas && ctx->hasTileMap;
+    std::vector<uint32_t>& opaque = ctx->splitIndices;
+    std::vector<uint32_t>& holes = ctx->splitHoles;
+    opaque.clear();
+    holes.clear();
+    for (int32_t cz = 0; cz < kChunksPerSide; ++cz)
+        for (int32_t cx = 0; cx < kChunksPerSide; ++cx) {
+            const int32_t ci = cz * kChunksPerSide + cx;
+            ctx->opaqueFirst[ci] = int32_t(opaque.size());
+            ctx->holesFirst[ci] = int32_t(holes.size());
+            for (int32_t r = cz * kChunkQuads; r < cz * kChunkQuads + chunkWidth(cz); ++r)
+                for (int32_t c = cx * kChunkQuads; c < cx * kChunkQuads + chunkWidth(cx); ++c) {
+                    const uint32_t first = uint32_t(quadVertex(ctx, c, r));
+                    const uint8_t cls = textured ? ctx->blockClass[ctx->terrainStaging[first].layer] : kBlockOpaque;
+                    if (cls == kBlockEmpty) continue;
+                    std::vector<uint32_t>& out = cls == kBlockOpaque ? opaque : holes;
+                    for (uint32_t k = 0; k < 6; ++k) out.push_back(first + k);
+                }
+            ctx->opaqueCount[ci] = int32_t(opaque.size()) - ctx->opaqueFirst[ci];
+            ctx->holesCount[ci] = int32_t(holes.size()) - ctx->holesFirst[ci];
+        }
+    for (int32_t& f : ctx->holesFirst) f += int32_t(opaque.size());
+    const size_t opaqueSize = opaque.size();
+    opaque.insert(opaque.end(), holes.begin(), holes.end());
+    if (!holes.empty() && !ctx->terrainHolesProgram.program) createTerrainHolesProgram(ctx);
+    if (!ctx->splitIbo) glGenBuffers(1, &ctx->splitIbo);
+    glBindVertexArray(ctx->terrainVao);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ctx->splitIbo);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(opaque.size() * sizeof(uint32_t)), opaque.data(), GL_STATIC_DRAW);
+    glBindVertexArray(0);
+    opaque.resize(opaqueSize);                   // the holes stay apart: whether there are any (drawTerrain)
+}
+
 void drawTerrain(const RzContext* ctx, const Mat4& matrix, bool withFog) {
     const Frustum f = frustumOf(matrix);
     const float cs = ctx->cellSize;
     const float reach = ctx->fogFar;
     const Vec3 o = ctx->fogOrigin;
     glBindVertexArray(ctx->terrainVao);
-    int32_t runFirst = 0, runCount = 0;          // chunks one after the other in the VBO: a single upload
+    int32_t visible[kChunkCount], n = 0;         // only the chunks on the screen and before the end of the fog
     for (int32_t cz = 0; cz < kChunksPerSide; ++cz) {
         for (int32_t cx = 0; cx < kChunksPerSide; ++cx) {
             const RzContext::TerrainChunk& k = ctx->terrainChunks[cz * kChunksPerSide + cx];
             const Vec3 lo = { float(cx * kChunkQuads) * cs, k.yMin, float(cz * kChunkQuads) * cs };
             const Vec3 hi = { float(cx * kChunkQuads + chunkWidth(cx)) * cs, k.yMax,
                               float(cz * kChunkQuads + chunkWidth(cz)) * cs };
-            bool visible = boxInFrustum(f, lo, hi);
-            if (visible && withFog) {            // the box's point nearest to the fog's origin
+            bool seen = boxInFrustum(f, lo, hi);
+            if (seen && withFog) {               // the box's point nearest to the fog's origin
                 const float dx = fmaxf(fmaxf(lo.x - o.x, 0.0f), o.x - hi.x);
                 const float dy = fmaxf(fmaxf(lo.y - o.y, 0.0f), o.y - hi.y);
                 const float dz = fmaxf(fmaxf(lo.z - o.z, 0.0f), o.z - hi.z);
-                visible = dx * dx + dy * dy + dz * dz <= reach * reach;
+                seen = dx * dx + dy * dy + dz * dz <= reach * reach;
             }
-            if (!visible) continue;
-            if (runCount > 0 && runFirst + runCount == k.first) {
-                runCount += k.count;
-                continue;
-            }
-            if (runCount > 0) glDrawArrays(GL_TRIANGLES, runFirst, runCount);
-            runFirst = k.first;
-            runCount = k.count;
+            if (seen) visible[n++] = cz * kChunksPerSide + cx;
         }
     }
-    if (runCount > 0) glDrawArrays(GL_TRIANGLES, runFirst, runCount);
+    // Draws the ranges of the visible chunks, those one after the other in the buffer in a single call
+    auto drawRanges = [&](const int32_t* first, const int32_t* count) {
+        int32_t runFirst = 0, runCount = 0;
+        for (int32_t i = 0; i < n; ++i) {
+            const int32_t ci = visible[i];
+            if (count[ci] == 0) continue;
+            if (runCount > 0 && runFirst + runCount == first[ci]) {
+                runCount += count[ci];
+                continue;
+            }
+            if (runCount > 0)
+                glDrawElements(GL_TRIANGLES, runCount, GL_UNSIGNED_INT, reinterpret_cast<const void*>(uintptr_t(runFirst) * 4));
+            runFirst = first[ci];
+            runCount = count[ci];
+        }
+        if (runCount > 0)
+            glDrawElements(GL_TRIANGLES, runCount, GL_UNSIGNED_INT, reinterpret_cast<const void*>(uintptr_t(runFirst) * 4));
+    };
+    drawRanges(ctx->opaqueFirst, ctx->opaqueCount);
+    if (!ctx->splitHoles.empty() && ctx->terrainHolesProgram.program) {   // after the opaque: the depth test leaves out the hidden ones
+        glUseProgram(ctx->terrainHolesProgram.program);
+        drawRanges(ctx->holesFirst, ctx->holesCount);
+        glUseProgram(ctx->terrainProgram.program);
+    }
 }
 
 // Bounding sphere: radius = half the diagonal of the terrain's box. Used by the
