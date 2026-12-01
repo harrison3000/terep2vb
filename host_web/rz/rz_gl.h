@@ -87,6 +87,11 @@ constexpr GLenum GL_FRAMEBUFFER_COMPLETE    = 0x8CD5;
 // The canvas (webgl.js): creates the WebGL 2 context the first time (false: there is none)
 RZ_GL(canvasContext) bool canvasContext();
 
+// The page's timing graph (web/profiler.js): the frame's work from here on is
+// that phase's (a static name of its list), until the next mark; null: none.
+// Costs a call into the page; nothing more when the graph is off.
+RZ_GL(profPhase) void profPhase(const char* phase);
+
 RZ_GL(glGetError)       GLenum glGetError();
 RZ_GL(glGetIntegerv)    void glGetIntegerv(GLenum name, GLint* data);
 RZ_GL(glBlendFunc)      void glBlendFunc(GLenum src, GLenum dst);

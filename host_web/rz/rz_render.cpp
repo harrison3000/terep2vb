@@ -223,13 +223,16 @@ void destroyRenderer(RzContext* ctx) {
 }
 
 void renderFrame(RzContext* ctx) {
+    profPhase("prepare");
     ctx->frameTime += ctx->frameStep;
     const Mat4 viewProj = updateCamera(ctx);
     ctx->lastViewProj = viewProj;
 
     prepareObjects(ctx);
+    profPhase("shadows");
     renderShadowMaps(ctx);
 
+    profPhase("terrain");
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, ctx->width, ctx->height);
     glClearColor(ctx->backgroundR, ctx->backgroundG, ctx->backgroundB, 0.0f);
@@ -270,9 +273,11 @@ void renderFrame(RzContext* ctx) {
         if (ctx->fogOn && ctx->skirtOn) drawSkirt(ctx, viewProj, true);   // continuation past the map: only with fog
     }
 
+    profPhase("cars");
     drawObjects(ctx, viewProj);
     drawWheels(ctx, viewProj);                    // the wheels' tyres: the terrain's program, without texture
     drawWheelFaces(ctx, viewProj);                // the wheels' faces: the objects' program, textured
+    profPhase("effects");
     drawSky(ctx);                                 // sun or moon, clouds: only the pixels nothing opaque covered
     drawGlass(ctx, viewProj);                     // glass: filter + highlight, after the opaque
     drawTexturedGlass(ctx, viewProj);             // glass texels: the same filter

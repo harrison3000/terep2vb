@@ -6,8 +6,9 @@ import { shaders } from './shaders.js';
 // does, kept here with the objects; pointers are offsets in its memory.
 
 // The imports for a canvas; getMemory: the module's memory (known only once
-// it is made).
-export function webglImports(canvas, getMemory) {
+// it is made); profiler: the timing graph's (profiler.js), which gets the
+// context and the phases the module marks (profPhase).
+export function webglImports(canvas, getMemory, profiler) {
     let gl = null;
     const objects = new Map();      // the module's number -> { obj, uniforms (programs) }
     let next = 1;
@@ -31,6 +32,7 @@ export function webglImports(canvas, getMemory) {
     const decoder = new TextDecoder(), encoder = new TextEncoder();
     const cstr = (p) => { const m = u8(); let e = p; while (m[e]) e++; return decoder.decode(m.subarray(p, e)); };
     const obj = (n) => (n ? objects.get(n)?.obj ?? null : null);
+    const phaseNames = new Map();   // profPhase's names (static strings), by address
 
     function generate(n, p, create) {
         const m = i32();
@@ -79,7 +81,20 @@ export function webglImports(canvas, getMemory) {
     return {
         canvasContext() {
             gl ??= canvas.getContext('webgl2', { alpha: false, depth: true, stencil: false, antialias: false });
+            profiler?.setContext(gl);
             return gl ? 1 : 0;
+        },
+        // the timing graph: the frame's work from here on is that phase's (0: none)
+        profPhase(p) {
+            if (!profiler?.enabled)
+                return;
+            let name = null;
+            if (p) {
+                name = phaseNames.get(p);
+                if (name === undefined)
+                    phaseNames.set(p, name = cstr(p));
+            }
+            profiler.phase(name);
         },
 
         glGetError: () => gl.getError(),

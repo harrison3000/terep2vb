@@ -4,6 +4,10 @@
 #include <cstdint>
 #include "rz/renderizeitor.h"
 
+// The page's timing graph (web/profiler.js): the frame's work from here on is
+// that phase's, until the next mark (also rz_gl.h's, the same import)
+extern "C" __attribute__((import_module("gl"), import_name("profPhase"))) void profPhase(const char *phase);
+
 // web_main.cpp: a file of the map, by its name (any case), in memory; null
 // if it is not there
 const uint8_t *web_file(const char *name, int32_t *size);

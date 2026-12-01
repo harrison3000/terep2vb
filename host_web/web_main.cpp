@@ -303,6 +303,7 @@ EXPORT("web_advance") bool web_advance(double ms)
         ms = 0;                         // the first animation frame can come stamped before the start
     if (ms > 250)
         ms = 250;                       // after a stall (a hidden tab): do not try to catch up
+    profPhase("physics");               // the page's timing graph (web.hpp); the page ends it
     for (tick_ms += ms; tick_ms >= TICK_MS - TICK_EARLY_MS; tick_ms -= TICK_MS) {
         if (paused)
             continue;
@@ -311,6 +312,7 @@ EXPORT("web_advance") bool web_advance(double ms)
         if (opengl)
             gl_tick();
     }
+    profPhase("game");
     audio.clear();
     if (audio_rate) {                   // the sound of that time (the writes of the last frame)
         audio_due += ms * audio_rate / 1000;

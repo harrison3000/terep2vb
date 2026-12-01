@@ -323,6 +323,7 @@ void gl_resize(int width, int height)
 
 void gl_frame(float frames)
 {
+    profPhase("game");
     game_keys();
     engine_sound(world.player_car[0], 0);      // what draw_view does for the sound
 
@@ -362,6 +363,7 @@ void gl_frame(float frames)
 
     rzRender(ctx, frames);
 
+    profPhase("game");
     draw_texts();
 }
 
