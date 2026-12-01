@@ -85,8 +85,8 @@ export function webglImports(canvas, getMemory, profiler) {
             return gl ? 1 : 0;
         },
         // the timing graph: the frame's work from here on is that phase's (0: none)
-        profPhase(p) {
-            if (!profiler?.enabled)
+        profPhase: profiler ? (p) => {
+            if (!profiler.enabled)
                 return;
             let name = null;
             if (p) {
@@ -95,7 +95,7 @@ export function webglImports(canvas, getMemory, profiler) {
                     phaseNames.set(p, name = cstr(p));
             }
             profiler.phase(name);
-        },
+        } : () => {},
 
         glGetError: () => gl.getError(),
         glGetIntegerv: (name, p) => { i32()[p >> 2] = +gl.getParameter(name); },

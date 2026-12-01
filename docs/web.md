@@ -6,7 +6,7 @@ Served folder: `web/` (only what is served lives there). `make web` puts `terep2
 
 | File | What it does |
 |---|---|
-| `index.html` | the page: zip picker, map/car choices with previews, options (renderer tabs, quality, frameskip, draw distance, timing graph, fix-ice, hide-banner, sound, minimap), the game area (`#screen` software canvas, `#gl` WebGL canvas, `#overlay` 2D text canvas, `#minimap`, `#prof` timing graph), pause menu, touch buttons. CSS is inline. |
+| `index.html` | the page: zip picker, map/car choices with previews, options (renderer tabs, quality, frameskip, draw distance, fix-ice, hide-banner, sound, minimap), the game area (`#screen` software canvas, `#gl` WebGL canvas, `#overlay` 2D text canvas, `#minimap`, `#prof` timing graph), pause menu, touch buttons. CSS is inline. |
 | `terep2.js` | the page's logic: loads the module (`load()`), WASI imports, zip -> map choice -> `play()`/`loadGame()` -> `web_start`; the frame loop `frame()`; keys (`key()`, `SCANCODES` = PC scancodes the game expects); pause menu; prefs in `localStorage['terep2web']` (`savePrefs`/`loadPrefs`); canvas sizing by quality (`QUALITIES`, `sizeCanvases`); touch controls; minimap; audio. |
 | `webgl.js` | `webglImports(canvas, getMemory, profiler)`: the module's `gl` imports, one per WebGL call, GL-style numeric names for objects (a `Map` number -> object), uniform locations as indices. Also `canvasContext`, `shaderSourceByName` and `profPhase`. |
 | `shaders.js` | `shaders['name.vert' / 'name.frag']`: GLSL ES 3.00 texts; `#version` and `#define CASCADES n` are prepended by `webgl.js`. |
@@ -14,7 +14,7 @@ Served folder: `web/` (only what is served lives there). `make web` puts `terep2
 | `preview.js` | map and car previews on the chooser (own small WebGL 2 code, relief-mapped map in 3D, turning car), PCX decoding through the module (`web_pcx*`). |
 | `checkpoints.js` | (WebGL only, ~1500 lines) checkpoint files (parse/format), the race (laps, timing in physics ticks, HUD), the markers drawn into the GL context after `rzRender` with its depth buffer, the free camera (F6) and the checkpoint editor (pause menu). Talks to the module via `web_free_camera`, `web_editor_view`, `web_decals`, `web_view`, `web_heightmap`, `web_car_*`. |
 | `opl_player.js` | the AudioWorklet that plays the samples the module made. |
-| `profiler.js` | the debug timing graph (F8): GPU timer queries + CPU per phase. |
+| `profiler.js` | the debug timing graph, only with `?prof` in the URL (loaded by a dynamic import; without it `profiler` is null and `profPhase` is a no-op). F8 hides/shows it. GPU timer queries + CPU per phase. |
 | `car_editor/` | separate page (see architecture.md). |
 
 ## The module's exports (`host_web/web_main.cpp`)
@@ -41,7 +41,7 @@ call that may grow memory.
 ## Keys
 
 The page maps `KeyboardEvent.code` to PC scancodes (`SCANCODES` in `terep2.js`) and passes them
-to the game. Handled by the page itself before that: Esc (pause menu), F8 (timing graph, WebGL
+to the game. Handled by the page itself before that: Esc (pause menu), F8 (timing graph, only with `?prof`, WebGL
 only), Space in photo mode (one tick), and whatever `checkpointsKey` takes (free camera/editor).
 Keys the GL host handles itself are in `game_keys()` (`gl_renderer.cpp`): Tab, F1–F5 cameras,
 `[`/`]` gravity; the chase camera's keypad distance in `updateCamDists`; F6 (free camera) in

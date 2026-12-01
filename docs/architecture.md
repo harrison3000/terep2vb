@@ -78,7 +78,7 @@ requestAnimationFrame -> terep2.js frame(now)
   playSamples()                                    audio worklet (opl_player.js)
 ```
 
-The debug timing graph (F8, `web/profiler.js`) measures exactly these phases; see
+The debug timing graph (`?prof` in the URL, F8 toggles; `web/profiler.js`) measures exactly these phases; see
 `gl-renderer.md#profiling`.
 
 ## Other folders

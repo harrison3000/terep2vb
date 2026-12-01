@@ -2,7 +2,6 @@
 // locally, nothing is uploaded), runs the game in terep2.wasm and draws it: the game's own
 // picture on a 2D canvas, or the OpenGL renderer's with WebGL 2 (webgl.js) and its text over it.
 import { webglImports } from './webgl.js';
-import { createProfiler } from './profiler.js';
 import { baseName, checkpointsOf, MAP_FILE, NEEDED, openZip as readGameZip, trackFiles, WANTED } from './anniversary.js';
 import { decodeCar, decodePcx, drawCar, drawPcx, drawTrack } from './preview.js';
 import { checkpointsAfterFrame, checkpointsBeforeFrame, checkpointsKey, checkpointsMinimap, checkpointsOverlay, checkpointsOverlayOn, editingCheckpoints,
@@ -10,8 +9,12 @@ import { checkpointsAfterFrame, checkpointsBeforeFrame, checkpointsKey, checkpoi
          startCheckpoints, stopCheckpoints } from './checkpoints.js';
 
 const $ = (id) => document.getElementById(id);
-// The timing graph (OpenGL, debug): GPU and CPU time of the frame's phases, F8 or its option
-const profiler = createProfiler();
+// The timing graph (OpenGL, debug): GPU and CPU time of the frame's phases. Secret:
+// only with ?prof in the URL (then on from the start; F8 hides/shows it); without
+// it, profiler.js is not even loaded and the phases' marks cost a call that does nothing.
+const profiler = new URLSearchParams(location.search).has('prof')
+    ? (await import('./profiler.js')).createProfiler() : null;
+let profOn = true;
 const touchScreen = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
 
 // KeyboardEvent.code -> PC scancode (set 1), as the SDL host's table.
@@ -537,7 +540,7 @@ function stop() {
     if (paused)
         setPaused(false);
     stopCheckpoints();
-    profiler.enable(false, $('prof'));
+    profiler?.enable(false, $('prof'));
     wasm.web_stop();
     if (webgl) {                        // the canvas keeps its last frame: not to be seen in the next game
         const gl = $('gl').getContext('webgl2');
@@ -627,7 +630,7 @@ function frame(now) {
         checkpointsBeforeFrame(now - last);
     wasm.web_pause(physicsStopped() ? 1 : 0);     // the editor lets it go on closing: frozen keeps it
     const drawn = wasm.web_advance(now - last);
-    profiler.phase(drawn ? 'page' : null);
+    profiler?.phase(drawn ? 'page' : null);
     last = now;
     if (!paused)
         playSamples();
@@ -640,7 +643,7 @@ function frame(now) {
         drawTexts();
         checkpointsOverlay($('overlay').getContext('2d'));
         drawMinimap();
-        profiler.endFrame();
+        profiler?.endFrame();
     } else if (drawn) {
         const w = wasm.web_width(), h = wasm.web_height();
         if (picture.width !== w || picture.height !== h) {
@@ -682,10 +685,10 @@ function key(e, up) {
     }
     if (!paused && checkpointsKey(e, up))
         return;
-    if (e.code === 'F8' && webgl) {    // the timing graph
+    if (e.code === 'F8' && webgl && profiler) {    // the timing graph (?prof)
         if (!up && !e.repeat) {
-            $('profOn').checked = !$('profOn').checked;
-            $('profOn').onchange();
+            profOn = !profOn;
+            showProfiler();
         }
         e.preventDefault();
         return;
@@ -722,7 +725,6 @@ function setPaused(on) {
         $('pauseDistance').value = $('distance').value;
         $('pauseDistanceText').textContent = $('distance').value + ' tiles';
         $('pauseMinimap').checked = $('minimapOn').checked;
-        $('pauseProf').checked = $('profOn').checked;
         $('pauseFreeze').checked = frozen;
         if (player)                     // what was queued: not to be heard on resuming
             player.port.postMessage(null);
@@ -743,18 +745,10 @@ $('pauseDistance').oninput = () => {
     wasm.web_draw_distance(+$('distance').value);
     savePrefs();
 };
-// The timing graph: on in a game of the OpenGL renderer when its option is
+// The timing graph (?prof): on in a game of the OpenGL renderer unless F8 hid it
 function showProfiler() {
-    profiler.enable(playing && webgl && $('profOn').checked, $('prof'));
+    profiler?.enable(playing && webgl && profOn, $('prof'));
 }
-$('profOn').onchange = () => {
-    showProfiler();
-    savePrefs();
-};
-$('pauseProf').onchange = () => {
-    $('profOn').checked = $('pauseProf').checked;
-    $('profOn').onchange();
-};
 $('pauseMinimap').onchange = () => {
     $('minimapOn').checked = $('pauseMinimap').checked;
     savePrefs();
@@ -773,7 +767,7 @@ function savePrefs() {
             scale: $('scale').value, fixice: $('fixice').checked, banner: $('banner').checked,
             sound: $('sound').checked, minimap: $('minimapOn').checked, renderer: $('renderer').value,
             quality: $('quality').value, frameskip: $('frameskip').checked,
-            distance: $('distance').value, prof: $('profOn').checked }));
+            distance: $('distance').value }));
     } catch (e) { /* private mode: not kept */ }
 }
 
@@ -789,7 +783,6 @@ function loadPrefs() {
         if (p.quality) $('quality').value = p.quality;
         if (p.frameskip !== undefined) $('frameskip').checked = p.frameskip;
         if (p.distance) $('distance').value = p.distance;
-        if (p.prof !== undefined) $('profOn').checked = p.prof;
     } catch (e) { /* nothing saved */ }
 }
 

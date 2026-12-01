@@ -67,7 +67,7 @@ lookups in a `sampler2DArrayShadow`.
 
 ## Profiling
 
-F8 (or the "Timing graph" option) shows `web/profiler.js`'s graph: GPU time per phase via
+Opening the page with `?prof` (e.g. `index.html?prof`) shows (F8 hides/shows it) `web/profiler.js`'s graph: GPU time per phase via
 `EXT_disjoint_timer_query_webgl2` and CPU time via `performance.now()`, averaged over 60
 frames, history of 240. Phases are marked from C++ with `profPhase("name")` (import
 `gl.profPhase`, declared in `rz_gl.h` and `web.hpp`); a mark ends the previous phase. The phase
