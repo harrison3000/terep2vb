@@ -21,10 +21,11 @@
 //
 // Drawing: the tyre with its own program (wheel.vert/frag: the terrain's light,
 // shadows and fog, untextured, light per pixel), the faces with the objects'; no
-// culling (closed cylinder: the depth sorts it out). They cast a shadow (maps
+// faces turned away (closed, wound outwards when built). They cast a shadow (maps
 // 1 and 2, together with the object). One glDrawArrays per wheel (the matrix changes).
 
 #include <cmath>
+#include <utility>
 
 #include "rz_internal.h"
 
@@ -44,8 +45,25 @@ Vec3 normalized(Vec3 v) {
     return l2 > 0.0f ? scale(v, 1.0f / sqrtf(l2)) : Vec3{ 0.0f, 0.0f, 0.0f };
 }
 
+// Whether the triangle a b c is wound the other way round from its normal n
+// (front = cross(b - a, c - a) along the outward normal, as the terrain's;
+// back faces culled): then its corners b and c are swapped
+bool reversed(Vec3 a, Vec3 b, Vec3 c, Vec3 n) {
+    return dot(cross(b - a, c - a), n) < 0.0f;
+}
+
+// A packed normal (packNormal) back to a vector
+Vec3 unpackNormal(uint32_t p) {
+    auto q = [](uint32_t v) { return float(int32_t(v << 22) >> 22) / 511.0f; };   // 10 bits, signed
+    return { q(p), q(p >> 10), q(p >> 20) };
+}
+
 // A tyre's triangle with a normal per vertex (smooth shading, not flat).
 void emitSmooth(TerrainVertex*& out, Vec3 a, Vec3 b, Vec3 c, Vec3 na, Vec3 nb, Vec3 nc) {
+    if (reversed(a, b, c, na + nb + nc)) {
+        std::swap(b, c);
+        std::swap(nb, nc);
+    }
     *out++ = { a.x, a.y, a.z, kWheelColor, 0, 0, 0, 0, packNormal(na) };
     *out++ = { b.x, b.y, b.z, kWheelColor, 0, 0, 0, 0, packNormal(nb) };
     *out++ = { c.x, c.y, c.z, kWheelColor, 0, 0, 0, 0, packNormal(nc) };
@@ -63,20 +81,24 @@ GpuVertex capCorner(Vec3 p, uint32_t normal, const float face[4], float cx, floa
     return { p.x, p.y, p.z, normal, u, v };
 }
 
-void emitCap(GpuVertex*& out, Vec3 center, Vec3 a, Vec3 b, uint32_t normal,
-             const float face[4], float ca, float sa, float cb, float sb, bool mirror) {
-    *out++ = capCorner(center, normal, face, 0.0f, 0.0f, mirror);
-    *out++ = capCorner(a, normal, face, ca, sa, mirror);
-    *out++ = capCorner(b, normal, face, cb, sb, mirror);
-}
-
 // Any textured triangle (the sidewall is a ring, not a fan): each corner's UVs
 // come from the point (cx, cy) on the square's circle (|cx|,|cy| <= 1).
 void emitTexTri(GpuVertex*& out, Vec3 pa, Vec3 pb, Vec3 pc, uint32_t normal, const float face[4],
                 float ax, float ay, float bx, float by, float cx, float cy, bool mirror) {
+    if (reversed(pa, pb, pc, unpackNormal(normal))) {
+        std::swap(pb, pc);
+        std::swap(bx, cx);
+        std::swap(by, cy);
+    }
     *out++ = capCorner(pa, normal, face, ax, ay, mirror);
     *out++ = capCorner(pb, normal, face, bx, by, mirror);
     *out++ = capCorner(pc, normal, face, cx, cy, mirror);
+}
+
+// A slice of a disc's fan: the centre and two points of the rim
+void emitCap(GpuVertex*& out, Vec3 center, Vec3 a, Vec3 b, uint32_t normal,
+             const float face[4], float ca, float sa, float cb, float sb, bool mirror) {
+    emitTexTri(out, center, a, b, normal, face, 0.0f, 0.0f, ca, sa, cb, sb, mirror);
 }
 
 // The car's frame from the four hubs (see the top of the file):
@@ -332,7 +354,7 @@ void drawWheelsDepth(const RzContext* ctx, const Object& o) {
     setMatrix(model, Mat4::identity());
 }
 
-// Main pass, after the objects: the tyre (side), wheel.vert/frag. The faces go in drawWheelFaces. No culling (the depth sorts it out).
+// Main pass, after the objects: the tyre (side), wheel.vert/frag. The faces go in drawWheelFaces. Back faces culled.
 void drawWheels(RzContext* ctx, const Mat4& viewProj) {
     const Frustum f = frustumOf(viewProj);
     bool bound = false;
@@ -344,7 +366,8 @@ void drawWheels(RzContext* ctx, const Mat4& viewProj) {
             setMatrix(w.viewProj, viewProj);
             setShadowUniforms(ctx, w.shadow);
             bindFog(ctx, w.fog);
-            glDisable(GL_CULL_FACE);
+            glEnable(GL_CULL_FACE);              // closed: only the outside (reversed() at building)
+            glCullFace(GL_BACK);
             bound = true;
         }
         glBindVertexArray(o.wheelVao);
@@ -356,7 +379,7 @@ void drawWheels(RzContext* ctx, const Mat4& viewProj) {
 }
 
 // The wheels' faces (discs): the objects' program, with the object's texture,
-// after drawWheels. No culling, as the tyre.
+// after drawWheels. Back faces culled, as the tyre.
 void drawWheelFaces(RzContext* ctx, const Mat4& viewProj) {
     const Frustum f = frustumOf(viewProj);
     bool bound = false;
@@ -371,7 +394,8 @@ void drawWheelFaces(RzContext* ctx, const Mat4& viewProj) {
             // draw (uFromBuffer is 0), and aColor's says "textured"
             glVertexAttribI4i(3, -1, 0, 0, 0);
             glVertexAttrib4f(4, 0.0f, 0.0f, 0.0f, float(kCornerTextured));
-            glDisable(GL_CULL_FACE);
+            glEnable(GL_CULL_FACE);              // closed: only the outside (reversed() at building)
+            glCullFace(GL_BACK);
             bound = true;
         }
         setObjectDecals(ctx, o, &decals);
