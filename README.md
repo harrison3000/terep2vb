@@ -13,6 +13,8 @@ original frame by frame: the framebuffer and the game state match the original a
 that corrupts the title) and a crash of the original that the port does not reproduce (see
 [Things found along the way](#things-found-along-the-way)).
 
+Maps of the code, for finding your way quickly: [CLAUDE.md](CLAUDE.md) (index) and [docs/](docs/README.md).
+
 ## Building and running
 
 ```sh
