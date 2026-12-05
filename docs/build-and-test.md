@@ -7,7 +7,7 @@
 | `make` | `terep2-headless` (test host, no dependencies) |
 | `make sdl` | `terep2vb` (SDL2 + Nuked-OPL3; `git submodule update --init` first) |
 | `make test` | replays `tests/*/record.txt` against `data/<map>`, compares frames |
-| `make web` | `web/terep2.wasm`; serve with `python3 -m http.server -d web` |
+| `make web` | `web/terep2.wasm` and `web/opl.wasm`; serve with `python3 -m http.server -d web` |
 | `make wasm-test` | test host built for wasm32-wasip1, replays run with node (`tools/wasi_run.mjs`) |
 | `make coverage` | clang source coverage of `src/` over the tests, `build/cov/html` |
 

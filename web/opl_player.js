@@ -1,37 +1,39 @@
-// The sound's AudioWorklet (see terep2.js): plays the samples the game's
-// module makes as the time advances, queued; drops the oldest past a quarter
-// of a second (the page's clock and the sound card's drift apart), plays
-// silence when none are left.  Messages: Float32Array, stereo interleaved;
-// null drops all those queued (the game stopped).
+// The sound's AudioWorklet (see terep2.js): runs the AdLib emulator
+// (Nuked-OPL3, opl.wasm, its WebAssembly.Module given by the page in
+// processorOptions) and asks it for the samples of each render quantum.
+// Messages: Uint32Array of the game's AdLib writes, reg << 8 | value, or
+// RESET (the chip as just switched on); a write is heard from the next
+// quantum on.  Nothing is allocated here while playing: the chip's samples
+// are read through one view of its memory (which never grows).
+const RESET = 0x80000000;
+
 class OplPlayer extends AudioWorkletProcessor {
-    constructor() {
+    constructor(options) {
         super();
-        this.queue = [];
-        this.pos = 0;
+        const opl = new WebAssembly.Instance(options.processorOptions.module, {}).exports;
+        this.opl = opl;
+        this.max = opl.opl_max_frames();
+        this.samples = new Int16Array(opl.memory.buffer, opl.opl_samples(), this.max * 2);
+        opl.opl_reset(sampleRate);
         this.port.onmessage = (e) => {
-            if (!e.data) {
-                this.queue = [];
-                this.pos = 0;
-                return;
-            }
-            this.queue.push(e.data);
-            let frames = -this.pos / 2;
-            for (const b of this.queue) frames += b.length / 2;
-            while (frames > sampleRate / 4 && this.queue.length > 1) {
-                frames -= (this.queue.shift().length - this.pos) / 2;
-                this.pos = 0;
+            for (const w of e.data) {
+                if (w & RESET)
+                    opl.opl_reset(sampleRate);
+                else
+                    opl.opl_write(w >>> 8, w & 0xff);
             }
         };
     }
     process(inputs, outputs) {
         const [l, r] = outputs[0];
-        for (let i = 0; i < l.length; i++) {
-            const b = this.queue[0];
-            if (!b) { l[i] = r[i] = 0; continue; }
-            l[i] = b[this.pos];
-            r[i] = b[this.pos + 1];
-            this.pos += 2;
-            if (this.pos >= b.length) { this.queue.shift(); this.pos = 0; }
+        const s = this.samples;
+        for (let at = 0; at < l.length; ) {
+            const n = Math.min(l.length - at, this.max);
+            this.opl.opl_generate(n);
+            for (let i = 0; i < n; i++, at++) {
+                l[at] = s[2 * i] / 32768;
+                r[at] = s[2 * i + 1] / 32768;
+            }
         }
         return true;
     }

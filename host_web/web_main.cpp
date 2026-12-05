@@ -7,8 +7,9 @@
  * (web_key) and the time (web_advance) and, when there is a new frame, draws
  * the picture (web_picture).
  * The original timing, as in the SDL host: physics at 120 Hz, the picture
- * at 60 Hz.  Sound: the game's AdLib writes go to the Nuked-OPL3 emulator,
- * whose samples, made as the time advances, the page plays (web_audio_*).
+ * at 60 Hz.  Sound: the game's AdLib writes are queued (web_audio_*); the
+ * page hands them to the AudioWorklet, which runs the Nuked-OPL3 emulator in
+ * its own small module (opl_worklet.c).
  * The minimap: the map's picture (web_minimap) and where the cars are
  * (web_car_*).  Or the OpenGL renderer (gl_renderer.cpp and rz/) draws
  * the frame itself with WebGL 2 on the page's canvas (web/webgl.js), and the
@@ -22,9 +23,6 @@
 #include "../common/pcx.hpp"
 #include "../host/host.hpp"
 #include "web.hpp"
-extern "C" {
-#include "opl3.h"
-}
 
 #define EXPORT(name) extern "C" __attribute__((export_name(name)))
 
@@ -54,14 +52,14 @@ constexpr double TICK_MS = 1000.0 / 120, FRAME_MS = 1000.0 / 60;
 constexpr double TICK_EARLY_MS = 1, FRAME_EARLY_MS = 2;
 std::vector<uint32_t> picture;  // the last frame, RGBA
 
-opl3_chip chip;
-uint32_t audio_rate = 0;        // samples a second, 0: no sound
-double audio_due = 0;           // samples owed for the time advanced
-std::vector<int16_t> audio;     // the samples of the last web_advance, stereo
+// The AdLib writes not yet taken by the page: reg << 8 | value, or
+// AUDIO_RESET (the chip as just switched on, before a new game).
+constexpr uint32_t AUDIO_RESET = 0x80000000;
+std::vector<uint32_t> audio;
 
 void chip_write(uint8_t reg, uint8_t value)
 {
-    OPL3_WriteReg(&chip, reg, value);
+    audio.push_back((uint32_t)reg << 8 | value);
 }
 
 struct Text {
@@ -150,22 +148,19 @@ EXPORT("web_clear_files") void web_clear_files()
     files.clear();
 }
 
-// Sound at that many samples a second (0: none), for the games started from
-// now on.
-EXPORT("web_audio_start") void web_audio_start(uint32_t rate)
+// Sound (on) or not, for the games started from now on.
+EXPORT("web_audio_start") void web_audio_start(bool on)
 {
-    audio_rate = rate;
-    if (rate)
-        OPL3_Reset(&chip, rate);
-    opl_write_hook = rate ? chip_write : nullptr;
-    audio_due = 0;
+    opl_write_hook = on ? chip_write : nullptr;
     audio.clear();
 }
 
-// The samples made by the last web_advance: web_audio_frames() stereo pairs
-// of int16 at web_audio_samples().
-EXPORT("web_audio_samples") const int16_t *web_audio_samples() { return audio.data(); }
-EXPORT("web_audio_frames") int web_audio_frames() { return (int)(audio.size() / 2); }
+// The AdLib writes queued since the last web_audio_clear: web_audio_count()
+// uint32 at web_audio_writes() (see chip_write).  The page takes them after
+// each web_start and web_advance.
+EXPORT("web_audio_writes") const uint32_t *web_audio_writes() { return audio.data(); }
+EXPORT("web_audio_count") int web_audio_count() { return (int)audio.size(); }
+EXPORT("web_audio_clear") void web_audio_clear() { audio.clear(); }
 
 // A game on the files added, at a render scale (1..MAX_RENDER_SCALE) and with
 // the extra options (fix_ice_bug, hide_banner), drawn by the game itself or,
@@ -179,8 +174,9 @@ EXPORT("web_start") bool web_start(int scale, bool fix_ice, bool hide_banner, bo
     extra_options.fix_ice_bug = fix_ice;
     extra_options.hide_banner = hide_banner;
     host_init_state();
-    if (audio_rate)
-        OPL3_Reset(&chip, audio_rate);  // game_init sets the AdLib up again
+    audio.clear();                      // what the last game left: not to be heard
+    if (opl_write_hook)
+        audio.push_back(AUDIO_RESET);   // game_init sets the AdLib up again
     if (game_init() != 0 || world.num_cars <= 0)
         return false;
     opengl = gl;
@@ -313,14 +309,6 @@ EXPORT("web_advance") bool web_advance(double ms)
             gl_tick();
     }
     profPhase("game");
-    audio.clear();
-    if (audio_rate) {                   // the sound of that time (the writes of the last frame)
-        audio_due += ms * audio_rate / 1000;
-        int n = (int)audio_due;
-        audio_due -= n;
-        audio.resize((size_t)n * 2);
-        OPL3_GenerateStream(&chip, audio.data(), (uint32_t)n);
-    }
     frame_ms += ms;
     since_frame_ms += ms;
     if (frame_ms < FRAME_MS - FRAME_EARLY_MS)

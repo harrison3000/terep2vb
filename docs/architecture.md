@@ -47,8 +47,11 @@ bytes (0..255), `16/256` tile per unit in the GL renderer. The GL side converts 
 
 ## The web build (`host_web/` + `web/`)
 
-One wasm module, `web/terep2.wasm`: the game + `web_main.cpp` + `gl_renderer.cpp` + `rz/` +
-Nuked-OPL3. No Emscripten: clang for `wasm32-wasip1`, a "reactor" (no `main`); the page calls
+Two wasm modules: `web/terep2.wasm`, the game + `web_main.cpp` + `gl_renderer.cpp` + `rz/`; and
+`web/opl.wasm`, Nuked-OPL3 alone (`host_web/opl_worklet.c`, freestanding, no imports), run inside
+the AudioWorklet (`opl_player.js`). The game's AdLib writes are queued in `terep2.wasm` and the page
+posts them to the worklet once a frame (a transferred `Uint32Array`); they are heard from the next
+render quantum on. No Emscripten: clang for `wasm32-wasip1`, a "reactor" (no `main`); the page calls
 its `web_*` exports. Imports: `wasi_snapshot_preview1` (a tiny subset, in `terep2.js`) and
 `gl` (WebGL, in `webgl.js`).
 
@@ -68,14 +71,13 @@ requestAnimationFrame -> terep2.js frame(now)
   checkpointsBeforeFrame()                         checkpoints.js: free camera / editor input
   wasm.web_advance(ms)                             web_main.cpp
     physics_tick() x N (120 Hz) + gl_tick()        game physics; gl_tick filters the internal camera
-    OPL3_GenerateStream                            sound for that time
     if a 60 Hz frame is due: gl_frame(frames)      gl_renderer.cpp
       game_keys, engine_sound, updateCars (rzSetObjectVertices...), updateSprites, fog, FOV
       rzRender -> renderFrame                       rz/rz_render.cpp (see gl-renderer.md)
       draw_texts -> web_text()
   checkpointsAfterFrame()                          draws checkpoint markers with the same GL context
   drawTexts(), checkpointsOverlay(), drawMinimap() 2D canvases over the GL canvas
-  playSamples()                                    audio worklet (opl_player.js)
+  sendAudio()                                      AdLib writes -> audio worklet (opl_player.js + opl.wasm)
 ```
 
 The debug timing graph (`?prof` in the URL, F8 toggles; `web/profiler.js`) measures exactly these phases; see
