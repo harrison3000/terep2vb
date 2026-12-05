@@ -28,7 +28,8 @@ constexpr int32_t kChunkQuads    = 16;
 constexpr int32_t kChunksPerSide = (kQuadsPerSide + kChunkQuads - 1) / kChunkQuads;   // 16 (the last one with 15)
 constexpr int32_t kChunkCount    = kChunksPerSide * kChunksPerSide;
 // The terrain in the shadow maps (rz_terrain.cpp, drawTerrainDepth): its own mesh, positions
-// only and indexed, in levels of detail: quads up to kDepthTolerance heights from a plane merged
+// only and indexed, in levels of detail: quads up to kDepthTolerance heights above a plane (never
+// below it) merged
 constexpr int32_t kDepthLevels      = 3;
 constexpr float   kDepthTolerance[kDepthLevels] = { 0.0f, 1.0f, 2.0f };   // 0: every quad, as it is
 // Cascade 0 has every quad on purpose: the terrain deforms under the cars (the ice
