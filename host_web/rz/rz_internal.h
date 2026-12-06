@@ -164,8 +164,10 @@ constexpr int32_t  kGlassTexelTone0  = 6;   // a matter of taste (black darkened
 
 // Sprites (rz_sprites.cpp): smoke/debris/water, quads facing the camera
 constexpr int32_t kMaxSprites          = 256;    // the maximum checked in the legacy
-constexpr int32_t kSpriteFrames        = 8;      // noise variations (array texture)
-constexpr int32_t kSpriteFrameTicks    = 4;      // frames of 60 Hz per picture
+constexpr int32_t kSpriteFrames        = 8;      // debris: noise variations (array texture)
+constexpr int32_t kSpriteFrameTicks    = 4;      // debris: frames of 60 Hz per picture
+constexpr int32_t kSmokeFrames         = 8;      // smoke: pictures of a loop, after the debris' in the array
+constexpr int32_t kSmokeFrameTicks     = 8;      // smoke: frames of 60 Hz per picture (a loop: ~1 s)
 constexpr int32_t kSpriteNoiseSize     = 64;     // side of the noise texture
 constexpr int32_t kSpriteClicks        = 2;      // "spray clicks" per picture
 constexpr int32_t kSpriteDotsPerClick  = 260;    // dots per click
@@ -174,7 +176,6 @@ constexpr float   kSpriteClickJitter   = 0.10f;  // shift of the click's centre
 // Debris: alpha inside the circle by the clicks that hit the pixel (0, 1, 2+);
 // outside the circle, 0 (tuned by eye)
 constexpr uint8_t kSpriteAlphaByHits[3] = { 40, 200, 255 };
-constexpr float   kSmokeNoiseSpeed     = 0.4f;   // smoke: the noise's advance per second (60 frames)
 
 // Shadows: cascades of the directional light (details in rz_shadow.cpp), by
 // distance to the eye: 0 from 0 to kCascadeSplit0 tiles, 1 up to
@@ -485,7 +486,7 @@ struct WallProgram {
 
 struct SpriteProgram {
     GLuint program = 0;
-    GLint  viewProj = -1, right = -1, up = -1, noise = -1, time = -1;
+    GLint  viewProj = -1, right = -1, up = -1, noise = -1;
     FogUniforms fog;
 };
 
@@ -500,7 +501,7 @@ struct Sprite {
 struct SpriteKey { float depth; int32_t index; };    // back to front sorting
 struct SpriteInstance {    // 28 bytes; one per sprite (the shader opens the quad)
     float    x, y, z, radius;
-    float    opacity;         // smoke
+    float    opacity;         // alpha multiplier
     int8_t   frame, type;
     uint8_t  pad[2];
     uint32_t color;           // B, G, R, 0 in bytes
@@ -846,6 +847,8 @@ inline int32_t recordError(RzContext* ctx, const char* function, int32_t err) {
 GLuint linkProgram(const char* vertexName, const char* fragmentName);
 bool   createTerrainHolesProgram(RzContext* ctx);   // the terrain's variant with discard (rz_render.cpp)
 bool   createFallbackAtlas(RzContext* ctx);          // rz_texture.cpp
+// The smoke's pictures (rz_texture.cpp): `frames` squares of side² bytes, a loop
+void   buildSmokeFrames(uint8_t* out, int32_t side, int32_t frames);
 
 // rz_render.cpp: fog (program already in use)
 void initFogUniforms(GLuint program, FogUniforms& u);

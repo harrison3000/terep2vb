@@ -553,89 +553,50 @@ void main() {
 `,
 
 // Sprites (rz_sprites.cpp): a quad facing the camera, opened in the vertex
-// shader from the centre, the radius and the corner (-1/+1); fog.
-//   Debris (type 0): alpha from the noise texture (array, one layer per picture);
-//     colour with the light of a face pointing up, as the flat ground.
-//   Smoke (type 1): a white disc, alpha = 3D value noise (position in the disc
-//     + centre in the world, time) x opacity, with the edge smoothed.
+// shader from the centre, the radius and the corner (-1/+1); fog (per vertex).
+// One path: alpha = the picture (array texture, a layer each: the debris' spray,
+// the smoke's loop) x opacity, in the instance's colour; the debris lit as a face
+// pointing up (the flat ground), the smoke (type 1, white) unlit.
 'sprite.vert': `// One sprite per instance (rz_sprites.cpp): the quad comes from gl_VertexID, six
 // vertices, two triangles
 layout(location = 0) in vec4 aCenterRadius;
-layout(location = 1) in ivec2 aFrameType;   // the noise's picture, type
+layout(location = 1) in ivec2 aFrameType;   // the picture (layer), type
 layout(location = 2) in vec4 aColor;        // B, G, R, 0 normalised
-layout(location = 3) in float aOpacity;     // smoke: multiplier of the noise
+layout(location = 3) in float aOpacity;     // multiplier of the picture's alpha
 uniform mat4 uViewProj;
 uniform vec3 uRight, uUp;
 uniform vec3 uLight;                        // direction to the light (normalised)
+uniform int   uFogOn;
+uniform float uFogStart, uFogEnd;
+uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
 ${lightGLSL}
 out vec3 vUV;
 flat out vec3 vColor;
 flat out float vOpacity;
-flat out int vType;
-flat out vec3 vCenter;
-out vec3 vWorld;
+out float vFog;
 const vec2 kCorners[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
                                  vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
 void main() {
     vec2 corner = kCorners[gl_VertexID];
     vec3 p = aCenterRadius.xyz + (uRight * corner.x + uUp * corner.y) * aCenterRadius.w;
     vUV = vec3(corner * 0.5 + 0.5, float(aFrameType.x));
-    vColor = aColor.bgr * faceLight(uLight.y);
+    vColor = aColor.bgr * (aFrameType.y == 1 ? 1.0 : faceLight(uLight.y));
     vOpacity = aOpacity;
-    vType = aFrameType.y;
-    vCenter = aCenterRadius.xyz;
-    vWorld = p;
+    vFog = uFogOn != 0 ? smoothstep(uFogStart, uFogEnd, length(p - uFogOrigin)) : 0.0;
     gl_Position = uViewProj * vec4(p, 1.0);
 }
 `,
-'sprite.frag': `precision highp float;
-precision highp int;
-precision highp sampler2DArray;
+'sprite.frag': `precision mediump float;
+precision mediump sampler2DArray;
 in vec3 vUV;
 flat in vec3 vColor;
 flat in float vOpacity;
-flat in int vType;
-flat in vec3 vCenter;
-in vec3 vWorld;
+in float vFog;
 uniform sampler2DArray uNoise;
-uniform float uTime;        // seconds x the speed of the smoke's noise
-uniform int   uFogOn;
-uniform float uFogStart, uFogEnd;
-uniform vec3  uFogColor;
-uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
+uniform vec3 uFogColor;
 out vec4 fragColor;
-float hash3(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1) * 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-float valueNoise(vec3 x) {          // 0..1, smooth (cubic interpolation)
-    vec3 i = floor(x), f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash3(i),                   hash3(i + vec3(1.0, 0.0, 0.0)), f.x),
-                   mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-               mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x),
-                   mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
-}
 void main() {
-    vec3 color;
-    float a;
-    if (vType == 1) {               // smoke
-        vec2 q = vUV.xy * 2.0 - 1.0;
-        float d = length(q);
-        if (d >= 1.0) discard;
-        vec3 np = vec3(q * 1.6 + vCenter.xz * 0.7 + vec2(vCenter.y * 0.5), uTime);
-        float n = 0.65 * valueNoise(np) + 0.35 * valueNoise(np * 2.03 + 17.0);
-        a = n * (1.0 - smoothstep(0.5, 1.0, d));
-        color = vec3(1.0);
-    } else {                        // debris
-        a = texture(uNoise, vUV).r;
-        color = vColor;
-    }
-    a *= vOpacity;
-    if (a <= 0.0) discard;
-    float fog = uFogOn != 0 ? smoothstep(uFogStart, uFogEnd, length(vWorld - uFogOrigin)) : 0.0;
-    if (fog >= 1.0) discard;
-    fragColor = vec4(mix(color, uFogColor, fog), a);
+    fragColor = vec4(mix(vColor, uFogColor, vFog), texture(uNoise, vUV).r * vOpacity);
 }
 `,
 

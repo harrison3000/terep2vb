@@ -18,7 +18,9 @@
 // colours only (the alpha does not mix the classes); fixed filter, the same as
 // the ground's (nearest in the level, linear between levels).
 
+#include <cmath>
 #include <cstring>
+#include <vector>
 
 #include "rz_internal.h"
 
@@ -199,6 +201,70 @@ bool createFallbackTexture(RzContext* ctx) {
     ctx->fallbackGlass = false;
     markObjectsDirty(ctx);
     return true;
+}
+
+namespace {
+
+// Periodic value noise: random lattice values (a cell each, `cells` per side,
+// repeating), smoothed between them by a cubic step. 0..1.
+struct Lattice {
+    std::vector<float> v;
+    int32_t cells;
+    Lattice(int32_t n, int32_t dims, uint32_t& seed) : cells(n) {
+        v.resize(size_t(n) * n * (dims == 3 ? n : 1));
+        for (float& x : v) {
+            seed = seed * 1103515245u + 12345u;
+            x = float((seed >> 23) & 255u) / 255.0f;
+        }
+    }
+    float at(int32_t x, int32_t y, int32_t z = 0) const {
+        const auto w = [this](int32_t i) { return ((i % cells) + cells) % cells; };
+        return v[(size_t(w(z)) * cells + size_t(w(y))) * cells + size_t(w(x))];
+    }
+};
+
+float noiseStep(float t) { return t * t * (3.0f - 2.0f * t); }
+float noiseMix(float a, float b, float t) { return a + (b - a) * t; }
+
+float noise3(const Lattice& l, float x, float y, float z) {
+    const int32_t iz = int32_t(floorf(z));
+    const float fz = noiseStep(z - float(iz));
+    auto layer = [&](int32_t k) {
+        const int32_t ix = int32_t(floorf(x)), iy = int32_t(floorf(y));
+        const float fx = noiseStep(x - float(ix)), fy = noiseStep(y - float(iy));
+        return noiseMix(noiseMix(l.at(ix, iy, k), l.at(ix + 1, iy, k), fx), noiseMix(l.at(ix, iy + 1, k), l.at(ix + 1, iy + 1, k), fx), fy);
+    };
+    return noiseMix(layer(iz), layer(iz + 1), fz);
+}
+
+uint8_t toByte(float v) { return uint8_t(fminf(fmaxf(v, 0.0f), 1.0f) * 255.0f + 0.5f); }
+
+} // namespace
+
+// The smoke's pictures: a soft white disc's alpha, 3D value noise (x, y on the disc,
+// 3.2 cells across; z the time), 0.65 · 1 + 0.35 · 2 times the frequency, the edge
+// faded from half the radius. The lattice repeats every kCells: the `frames` pictures
+// go once through it in z, so the last runs into the first (a loop).
+void buildSmokeFrames(uint8_t* out, int32_t side, int32_t frames) {
+    constexpr int32_t kCells = 4;
+    uint32_t seed = 777u;
+    const Lattice o1(kCells, 3, seed), o2(kCells * 2, 3, seed);
+    for (int32_t f = 0; f < frames; ++f)
+        for (int32_t y = 0; y < side; ++y)
+            for (int32_t x = 0; x < side; ++x) {
+                const float qx = (float(x) + 0.5f) / float(side) * 2.0f - 1.0f;
+                const float qy = (float(y) + 0.5f) / float(side) * 2.0f - 1.0f;
+                const float d = sqrtf(qx * qx + qy * qy);
+                float a = 0.0f;
+                if (d < 1.0f) {
+                    const float u = qx * 1.6f + 4.0f, v = qy * 1.6f + 4.0f;
+                    const float w = float(f) * float(kCells) / float(frames);
+                    const float n = 0.65f * noise3(o1, u, v, w) + 0.35f * noise3(o2, 2.0f * u, 2.0f * v, 2.0f * w);
+                    const float t = fminf(fmaxf((d - 0.5f) / 0.5f, 0.0f), 1.0f);
+                    a = n * (1.0f - noiseStep(t));
+                }
+                out[(size_t(f) * side + y) * side + x] = toByte(a);
+            }
 }
 
 // The terrain's atlas when there is no map's one (rzLoadTileAtlas failed, or no

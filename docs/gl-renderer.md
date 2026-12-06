@@ -29,7 +29,7 @@ A web-only copy of renderizeitor (github.com/harrison3000/renderizeitor), compil
 | `rz_object.cpp` | objects (cars): convex polygons fanned into triangles, VBOs, `prepareObjects` (upload of moved vertices, culling by fog and frustum), `drawObjects`, `drawObjectsDepth`, decals |
 | `rz_wheels.cpp` | wheels: tyre mesh per wheel built once, a matrix per frame, own program (`wheel.vert/frag`); textured faces with the objects' program |
 | `rz_glass.cpp` | translucent grey polygons: multiplicative filter + specular, one pass, no sorting |
-| `rz_sprites.cpp` | smoke/debris quads (instanced), noise array texture |
+| `rz_sprites.cpp` | smoke/debris quads (instanced), their array texture (debris spray + smoke loop) |
 | `rz_sky.cpp` | full-screen triangle at max depth: sun/moon, clouds |
 | `rz_texture.cpp` | object textures from 8-bit PCX (square power of 2), fallback texture |
 | `rz_math.cpp` | `Mat4`, frustum tests |
@@ -50,7 +50,9 @@ Then, on the page: `checkpointsAfterFrame` draws markers in the same context.
 
 Pairs used: terrain, wheel (the tyres), object, depth, object_depth (+depth.frag), wall, glass, sprite, sky.
 The terrain's and the tyres' share their shadow and fog code as JS snippets (`shadowVertGLSL`,
-`shadowFragGLSL`, `fogGLSL`). The terrain is always textured: without the map's atlas it
+`shadowFragGLSL`, `fogGLSL`). The sprites have a single path: debris and smoke are layers of
+one array texture (the smoke's: a loop of pictures, `buildSmokeFrames` in `rz_texture.cpp`),
+coloured per instance. The terrain is always textured: without the map's atlas it
 binds `fallbackAtlasTex` (one chequered layer).
 `CASCADES` define: 3 (high) or 1 (medium/low). Lighting is simple: full light up to 45° from
 the light, then darker down to a shade level; fog by distance from a fog origin; PCF shadow

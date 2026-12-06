@@ -11,10 +11,11 @@
 //     kSpriteFrames variations in an array texture; each sprite's picture
 //     turns every kSpriteFrameTicks frames, offset by its position in the
 //     array, so it does not look still.
-//   Smoke: a white disc with low frequency 3D value noise, worked out in the
-//     shader (x, y in the disc + centre in the world, z = time), so it changes
-//     by itself and follows the sprite without jumping when the array is compacted.
-//     Alpha = noise x opacity, with the disc's edge smoothed.
+//   Smoke: the same path, white and unlit: kSmokeFrames pictures after the debris'
+//     in the array texture, a loop of soft 3D value noise (buildSmokeFrames: x, y in
+//     the disc, z the time) with the disc's edge smoothed; each sprite runs through
+//     it every kSmokeFrameTicks frames, offset by its position in the array.
+//     Alpha = picture x opacity.
 //
 // Drawing: after the glass (smoke in front of a glass does not come out
 // tinted) and before the boundary wall. Ordinary alpha blending, sorted back
@@ -50,7 +51,8 @@ uint32_t hashU32(uint32_t h) {
 void buildNoiseTexture(RzContext* ctx) {
     constexpr int32_t N = kSpriteNoiseSize;
     constexpr int32_t kLevels = 7;                         // 64 .. 1
-    std::vector<uint8_t> level0(size_t(N) * N * kSpriteFrames, 0);
+    constexpr int32_t kLayers = kSpriteFrames + kSmokeFrames;   // the debris', then the smoke's
+    std::vector<uint8_t> level0(size_t(N) * N * kLayers, 0);
     std::vector<uint8_t> hits(size_t(N) * N), hit(size_t(N) * N);
     uint32_t seed = 12345u;
     auto rnd = [&]() { seed = hashU32(seed + 0x9E3779B9u); return float(seed & 0xFFFFFFu) / 16777216.0f; };
@@ -78,6 +80,7 @@ void buildNoiseTexture(RzContext* ctx) {
             }
         }
     }
+    buildSmokeFrames(level0.data() + size_t(kSpriteFrames) * N * N, N, kSmokeFrames);
 
     glGenTextures(1, &ctx->spriteNoiseTex);
     glBindTexture(GL_TEXTURE_2D_ARRAY, ctx->spriteNoiseTex);
@@ -85,12 +88,12 @@ void buildNoiseTexture(RzContext* ctx) {
     std::vector<uint8_t> cur = level0, next;
     int32_t side = N;
     for (int32_t level = 0; level < kLevels; ++level) {
-        glTexImage3D(GL_TEXTURE_2D_ARRAY, level, GL_R8, side, side, kSpriteFrames, 0,
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, level, GL_R8, side, side, kLayers, 0,
                      GL_RED, GL_UNSIGNED_BYTE, cur.data());
         if (side == 1) break;
         const int32_t half = side / 2;
-        next.assign(size_t(half) * half * kSpriteFrames, 0);
-        for (int32_t f = 0; f < kSpriteFrames; ++f) {
+        next.assign(size_t(half) * half * kLayers, 0);
+        for (int32_t f = 0; f < kLayers; ++f) {
             const uint8_t* s = cur.data() + size_t(f) * side * side;
             uint8_t* d = next.data() + size_t(f) * half * half;
             for (int32_t y = 0; y < half; ++y)
@@ -129,7 +132,6 @@ bool createSprites(RzContext* ctx) {
     p.right    = glGetUniformLocation(p.program, "uRight");
     p.up       = glGetUniformLocation(p.program, "uUp");
     p.noise    = glGetUniformLocation(p.program, "uNoise");
-    p.time     = glGetUniformLocation(p.program, "uTime");
     initFogUniforms(p.program, p.fog);
     glUseProgram(p.program);
     initLightUniforms(p.program);
@@ -198,11 +200,16 @@ void drawSprites(RzContext* ctx, const Mat4& viewProj) {
 
     // One record per sprite, in drawing order
     const uint32_t tick = uint32_t(ctx->frameTime) / uint32_t(kSpriteFrameTicks);
+    const uint32_t smokeTick = uint32_t(ctx->frameTime) / uint32_t(kSmokeFrameTicks);
     SpriteInstance* v = ctx->spriteStaging.data();
     for (const SpriteKey& k : ctx->spriteOrder) {
         const Sprite& s = ctx->sprites[size_t(k.index)];
-        const int8_t frame = int8_t((tick + uint32_t(k.index) * 3u) % uint32_t(kSpriteFrames));
-        *v++ = { s.center.x, s.center.y, s.center.z, s.radius, s.opacity, frame, int8_t(s.type), {}, s.color };
+        const bool smoke = s.type == RZ_SPRITE_SMOKE;   // white, its own pictures (the shader: unlit)
+        const int8_t frame = smoke
+            ? int8_t(kSpriteFrames + int32_t((smokeTick + uint32_t(k.index) * 3u) % uint32_t(kSmokeFrames)))
+            : int8_t((tick + uint32_t(k.index) * 3u) % uint32_t(kSpriteFrames));
+        *v++ = { s.center.x, s.center.y, s.center.z, s.radius, s.opacity, frame, int8_t(s.type), {},
+                 smoke ? 0x00FFFFFFu : s.color };
     }
     const GLsizei count = GLsizei(ctx->spriteOrder.size());
     glBindBuffer(GL_ARRAY_BUFFER, ctx->spriteVbo);
@@ -216,7 +223,6 @@ void drawSprites(RzContext* ctx, const Mat4& viewProj) {
     glUniform3f(p.up, ctx->camUp.x, ctx->camUp.y, ctx->camUp.z);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D_ARRAY, ctx->spriteNoiseTex);
-    glUniform1f(p.time, fmodf(ctx->frameTime * (kSmokeNoiseSpeed / 60.0f), 1000.0f));
     bindFog(ctx, p.fog);
 
     glDisable(GL_CULL_FACE);
