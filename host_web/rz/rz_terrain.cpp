@@ -123,9 +123,6 @@ void setWheelVertexLayout() {
     const GLsizei stride = sizeof(WheelVertex);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(0));
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
-                          reinterpret_cast<void*>(offsetof(WheelVertex, color)));
-    glEnableVertexAttribArray(1);
     glVertexAttribPointer(3, 4, GL_INT_2_10_10_10_REV, GL_TRUE, stride,
                           reinterpret_cast<void*>(offsetof(WheelVertex, normal)));
     glEnableVertexAttribArray(3);

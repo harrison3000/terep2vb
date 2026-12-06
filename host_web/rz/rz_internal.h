@@ -321,13 +321,13 @@ struct TerrainVertex {
 };
 static_assert(sizeof(TerrainVertex) == 20);
 
-// A tyre vertex (rz_wheels.cpp): position, colour and the vertex's normal (smooth)
+// A tyre vertex (rz_wheels.cpp): position and the vertex's normal (smooth); the
+// colour, a single one, is the shader's (wheel.frag)
 struct WheelVertex {
     float    x, y, z;
-    uint32_t color;            // 0x00RRGGBB, no light
     uint32_t normal;           // packNormal
 };
-static_assert(sizeof(WheelVertex) == 20);
+static_assert(sizeof(WheelVertex) == 16);
 
 // A glass vertex (rz_glass.cpp): position, the polygon's outward normal, grey
 struct GlassVertex {
@@ -341,7 +341,6 @@ static_assert(sizeof(GlassVertex) == 28);
 constexpr int32_t  kWheelSegments      = 12;        // sides of the ring
 constexpr int32_t  kWheelShoulderSteps = 2;         // steps that round each shoulder of the tyre
 constexpr float    kWheelWidth    = 0.4f;           // width = 0.4 x diameter (12:30)
-constexpr uint32_t kWheelColor    = 0x001C1C1Cu;    // nearly black (so the light still shows)
 // Shell of fixed colour: shoulder (x2, with steps) + tread (x1) + the wall of
 // the rim's recess (x2). Each band = kWheelSegments quads (2 triangles).
 constexpr int32_t  kWheelSkinBands = 2 * kWheelShoulderSteps + 3;
@@ -760,7 +759,7 @@ uint32_t packNormal(Vec3 n);
 // TerrainVertex's layout in the bound VAO (terrain and continuation):
 // 0 position, 2 (u, v, block, -), 3 normal
 void setTerrainVertexLayout();
-// WheelVertex's layout in the bound VAO (the tyres): 0 position, 1 colour, 3 normal
+// WheelVertex's layout in the bound VAO (the tyres): 0 position, 3 normal
 void setWheelVertexLayout();
 // GpuVertex's layout in the bound VAO (objects and the wheels' faces):
 // 0 position, 1 normal, 2 (u, v)

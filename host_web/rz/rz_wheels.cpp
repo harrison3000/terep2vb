@@ -64,9 +64,9 @@ void emitSmooth(WheelVertex*& out, Vec3 a, Vec3 b, Vec3 c, Vec3 na, Vec3 nb, Vec
         std::swap(b, c);
         std::swap(nb, nc);
     }
-    *out++ = { a.x, a.y, a.z, kWheelColor, packNormal(na) };
-    *out++ = { b.x, b.y, b.z, kWheelColor, packNormal(nb) };
-    *out++ = { c.x, c.y, c.z, kWheelColor, packNormal(nc) };
+    *out++ = { a.x, a.y, a.z, packNormal(na) };
+    *out++ = { b.x, b.y, b.z, packNormal(nb) };
+    *out++ = { c.x, c.y, c.z, packNormal(nc) };
 }
 
 // A corner of a face's disc: the position p and, in the atlas's square, the

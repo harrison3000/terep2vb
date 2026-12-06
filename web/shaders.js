@@ -11,6 +11,8 @@
 // To adjust how dark the shaded part gets: kShadeLevel (0 black, 1 no shading).
 const kFullLightAngle = 45.0;   // degrees
 const kShadeLevel     = 0.45;
+// The tyres' colour (wheel.frag): nearly black, so the light still shows
+const kTyreGrey       = 0x1C;
 const lightGLSL = `
 const float kShade = ${kShadeLevel.toFixed(4)};
 const float kFullLight = ${(kFullLightAngle * Math.PI / 180).toFixed(6)};   // radians
@@ -183,18 +185,16 @@ void main() {
 }
 `,
 
-// Tyres (rz_wheels.cpp): each wheel's mesh in its own frame (WheelVertex, the
-// colour in attribute 1, smooth normals), placed by uModel; light per pixel
-// (the normals interpolated), no texture.
+// Tyres (rz_wheels.cpp): each wheel's mesh in its own frame (WheelVertex, smooth
+// normals), placed by uModel; light per pixel (the normals interpolated), no
+// texture, a single colour (kTyreGrey).
 'wheel.vert': `layout(location = 0) in vec3 aPosition;
-layout(location = 1) in vec4 aColor;      // B, G, R, 0 normalised
 layout(location = 3) in vec4 aNormal;     // the vertex's normal (10 bits per axis)
 uniform mat4 uViewProj;
 uniform mat4 uModel;                      // the wheel's position and turn
 uniform vec3  uLight;                     // direction to the light (normalised)
 ${lightGLSL}
 ${shadowVertGLSL}
-flat out vec3 vColor;                     // the base colour, no light
 out float vLight;                         // light by the angle, interpolated
 out vec3 vWorld;
 out float vNdotL;
@@ -203,7 +203,6 @@ void main() {
     vec3 n = normalize(mat3(uModel) * aNormal.xyz);
     vNdotL = dot(n, uLight);
     vLight = faceLight(vNdotL);
-    vColor = aColor.bgr;
     vec4 world = uModel * vec4(aPosition, 1.0);
     shadowCoords(world, n, vNdotL);
     vWorld = world.xyz;
@@ -214,10 +213,10 @@ void main() {
 'wheel.frag': `precision highp float;
 precision highp int;
 precision highp sampler2DArrayShadow;
-flat in vec3 vColor;
 in float vLight;
 in vec3 vWorld;
 in float vNdotL;
+const vec3 kTyre = vec3(${(kTyreGrey / 255).toFixed(6)});
 ${lightGLSL}
 ${shadowFragGLSL}
 ${fogGLSL}
@@ -227,7 +226,7 @@ void main() {
     float fog = fogFactor(vWorld);
     float lit = smoothstep(0.0, uShadowTerminator, vNdotL);
     if (lit > 0.0 && fog < 1.0) lit *= shadowTerm(length(vWorld - uEye));
-    fragColor = vec4(mix(vColor * mix(kShade, vLight, lit), uFogColor, fog), 0.0);
+    fragColor = vec4(mix(kTyre * mix(kShade, vLight, lit), uFogColor, fog), 0.0);
 }
 `,
 
