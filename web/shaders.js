@@ -109,9 +109,8 @@ float fogFactor(vec3 world) {
 export const shaders = {
 
 // Terrain: mesh built on the CPU at loading (rz_terrain.cpp), a vertex per
-// triangle corner, with (u, v, block) and the face's normal (the vertex's
-// colour, attribute 1, is the tyres'). Always textured: without a map's atlas,
-// the renderer binds a fallback one (rz_render.cpp). Flat light by the angle to
+// triangle corner (TerrainVertex), with (u, v, block) and the face's normal.
+// Always textured: without a map's atlas, the renderer binds a fallback one (rz_render.cpp). Flat light by the angle to
 // the light (faceLight), per triangle (the three vertices have the same normal;
 // `flat` takes the last one's).
 'terrain.vert': `layout(location = 0) in vec3 aPosition;
@@ -184,7 +183,7 @@ void main() {
 }
 `,
 
-// Tyres (rz_wheels.cpp): each wheel's mesh in its own frame (TerrainVertex, the
+// Tyres (rz_wheels.cpp): each wheel's mesh in its own frame (WheelVertex, the
 // colour in attribute 1, smooth normals), placed by uModel; light per pixel
 // (the normals interpolated), no texture.
 'wheel.vert': `layout(location = 0) in vec3 aPosition;

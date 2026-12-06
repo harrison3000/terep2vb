@@ -1,5 +1,5 @@
-// Data derived from the terrain, worked out on the CPU at loading: a mesh with
-// lit flat colours, a palette by height, the atlas's mipmap levels and the bounding sphere.
+// Data derived from the terrain, worked out on the CPU at loading: the mesh,
+// the atlas's mipmap levels and the bounding sphere.
 
 #include <cmath>
 #include <cstring>
@@ -8,37 +8,6 @@
 #include "rz_internal.h"
 
 namespace rz {
-
-namespace {
-
-struct Rgb {
-    float r, g, b;
-};
-
-struct PaletteBand {
-    float lo, hi;       // band of average height, on the byte's scale (inclusive)
-    Rgb   from, to;     // gradient within the band
-};
-
-// Provisional values (spec 7.2).
-constexpr PaletteBand kBands[] = {
-    {   0.0f,  40.0f, {  22.0f,  52.0f, 120.0f }, {  45.0f,  95.0f, 170.0f } },  // water
-    {  41.0f,  60.0f, { 194.0f, 178.0f, 128.0f }, { 212.0f, 196.0f, 146.0f } },  // sand
-    {  61.0f, 150.0f, {  78.0f, 148.0f,  56.0f }, {  38.0f,  98.0f,  34.0f } },  // grass
-    { 151.0f, 210.0f, { 118.0f, 104.0f,  88.0f }, { 152.0f, 142.0f, 132.0f } },  // rock
-    { 211.0f, 255.0f, { 228.0f, 228.0f, 234.0f }, { 255.0f, 255.0f, 255.0f } },  // snow
-};
-
-uint32_t packColor(float r, float g, float b) {
-    auto channel = [](float v) -> uint32_t {
-        if (v <= 0.0f) return 0;
-        if (v >= 255.0f) return 255;
-        return uint32_t(v + 0.5f);
-    };
-    return (channel(r) << 16) | (channel(g) << 8) | channel(b);   // reserved byte = 0
-}
-
-} // namespace
 
 // Transparent texels (alpha 0) get the colour of their opaque neighbours (two
 // dilation passes, 4-neighbours; whatever is left, the opaque ones' average), so
@@ -142,9 +111,6 @@ void setTerrainVertexLayout() {
     const GLsizei stride = sizeof(TerrainVertex);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(0));
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
-                          reinterpret_cast<void*>(offsetof(TerrainVertex, color)));
-    glEnableVertexAttribArray(1);
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_FALSE, stride,
                           reinterpret_cast<void*>(offsetof(TerrainVertex, u)));
     glEnableVertexAttribArray(2);
@@ -153,29 +119,23 @@ void setTerrainVertexLayout() {
     glEnableVertexAttribArray(3);
 }
 
-// Palette indexed by the sum of a triangle's 3 heights (0..765).
-void buildPalette(uint32_t* palette) {
-    constexpr float third = 1.0f / 3.0f;
-    for (int sum = 0; sum < kPaletteSize; ++sum) {
-        const float avg = float(sum) * third;
-        const PaletteBand* band = &kBands[0];
-        for (const PaletteBand& b : kBands) {
-            if (avg >= b.lo - 0.5f) band = &b;    // bands in increasing order
-        }
-        float t = (avg - band->lo) / (band->hi - band->lo);
-        if (t < 0.0f) t = 0.0f;
-        if (t > 1.0f) t = 1.0f;
-        palette[sum] = packColor(band->from.r + (band->to.r - band->from.r) * t,
-                                 band->from.g + (band->to.g - band->from.g) * t,
-                                 band->from.b + (band->to.b - band->from.b) * t);
-    }
+void setWheelVertexLayout() {
+    const GLsizei stride = sizeof(WheelVertex);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(0));
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
+                          reinterpret_cast<void*>(offsetof(WheelVertex, color)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(3, 4, GL_INT_2_10_10_10_REV, GL_TRUE, stride,
+                          reinterpret_cast<void*>(offsetof(WheelVertex, normal)));
+    glEnableVertexAttribArray(3);
 }
 
 // The terrain's mesh (spec 7.1), a vertex per triangle corner:
 // the legacy's diagonal, (c+1, r)–(c, r+1). Corners  1 2  ->  A = 1 3 2, B = 2 3 4:
 //                                                    3 4
 //   A = (c, r), (c, r+1), (c+1, r)      B = (c+1, r), (c, r+1), (c+1, r+1)
-// Flat colour: palette by the sum of the 3 heights, lit by the face's normal.
+// Lit in the shader by the face's normal.
 // u along the column, v along the row; the quad's block from the block map.
 // Order in the VBO: in chunks of kChunkQuads x kChunkQuads quads (row-major),
 // each chunk contiguous and with its quads row-major, 6 vertices per quad; the
@@ -227,8 +187,6 @@ void chunkBounds(RzContext* ctx, int32_t cx, int32_t cz) {
 
 // Quads c0..c1 x r0..r1 (inclusive) -> staging
 void buildQuads(RzContext* ctx, int32_t c0, int32_t r0, int32_t c1, int32_t r1) {
-    uint32_t palette[kPaletteSize];
-    buildPalette(palette);
     const uint8_t* h = ctx->heights.data();
     const float cs = ctx->cellSize;
     const float hs = ctx->heightScale;
@@ -245,17 +203,14 @@ void buildQuads(RzContext* ctx, int32_t c0, int32_t r0, int32_t c1, int32_t r1) 
             if (ctx->blockClass[v->layer] != ctx->blockClass[layer]) ctx->splitDirty = true;
             for (const auto& tri : kCorners) {
                 Vec3 p[3];
-                int32_t sum = 0;
                 for (int32_t k = 0; k < 3; ++k) {
                     const int32_t gc = c + tri[k].dc, gr = r + tri[k].dr;
                     const int32_t height = h[gr * kGridSize + gc];
-                    sum += height;
                     p[k] = { float(gc) * cs, float(height) * hs, float(gr) * cs };
                 }
                 const uint32_t normal = packNormal(cross(p[1] - p[0], p[2] - p[0]));
-                const uint32_t color = palette[sum];
                 for (int32_t k = 0; k < 3; ++k) {
-                    *v++ = { p[k].x, p[k].y, p[k].z, color,
+                    *v++ = { p[k].x, p[k].y, p[k].z,
                              uint8_t(tri[k].dc), uint8_t(tri[k].dr), layer, 0, normal };
                 }
             }

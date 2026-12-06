@@ -22,7 +22,6 @@ constexpr int32_t kGridSize      = 256;                         // vertices per 
 constexpr int32_t kQuadsPerSide  = kGridSize - 1;               // 255
 constexpr int32_t kVertexCount   = kGridSize * kGridSize;       // 65,536
 constexpr int32_t kTriangleCount = kQuadsPerSide * kQuadsPerSide * 2; // 130,050
-constexpr int32_t kPaletteSize   = 766;                         // sum of 3 heights: 0..765
 // Terrain chunks (culling): kChunkQuads x kChunkQuads quads, contiguous in the VBO
 constexpr int32_t kChunkQuads    = 16;
 constexpr int32_t kChunksPerSide = (kQuadsPerSide + kChunkQuads - 1) / kChunkQuads;   // 16 (the last one with 15)
@@ -313,15 +312,22 @@ constexpr uint32_t kCornerTextured = 0, kCornerHole = 128, kCornerSolid = 255;
 constexpr int16_t  kPolygonShaded = -2;
 
 // A terrain vertex: one per triangle corner (unindexed mesh, because the
-// flat colour and the block belong to the triangle/quad, not to the grid point).
+// face's normal and the block belong to the triangle/quad, not to the grid point).
 struct TerrainVertex {
     float    x, y, z;
-    uint32_t color;            // the triangle's flat colour (no light), 0x00RRGGBB
     uint8_t  u, v, layer;      // the quad's corner (0/1) and the atlas block
     uint8_t  pad;
     uint32_t normal;           // the face's normal (packNormal); the light is done in the shader
 };
-static_assert(sizeof(TerrainVertex) == 24);
+static_assert(sizeof(TerrainVertex) == 20);
+
+// A tyre vertex (rz_wheels.cpp): position, colour and the vertex's normal (smooth)
+struct WheelVertex {
+    float    x, y, z;
+    uint32_t color;            // 0x00RRGGBB, no light
+    uint32_t normal;           // packNormal
+};
+static_assert(sizeof(WheelVertex) == 20);
 
 // A glass vertex (rz_glass.cpp): position, the polygon's outward normal, grey
 struct GlassVertex {
@@ -391,7 +397,7 @@ struct Object {
     float     wheelSteer = 0.0f;        // front ones; radians, positive = left
     float     wheelRoll[4] = {};        // each wheel's accumulated turn; radians
     float     wheelSpeed[4] = {};       // each wheel's speed (tiles/frame); turns the wheels
-    std::vector<TerrainVertex> wheelStaging;    // the flat part: tyre (+ faces with no texture)
+    std::vector<WheelVertex> wheelStaging;      // the flat part: tyre (+ faces with no texture)
     GLuint    wheelVao = 0, wheelVbo = 0;
     int32_t   wheelFlatVerts = 0;       // vertices in use in the flat VBO
     bool      wheelsDirty = false;      // local mesh to be redone (new wheels/faces)
@@ -731,7 +737,6 @@ struct RzContext {
 namespace rz {
 
 // rz_terrain.cpp
-void buildPalette(uint32_t* palette);
 void updateTerrainBounds(RzContext* ctx);
 bool buildTerrainMesh(RzContext* ctx);      // the whole mesh + border + shadow (loading)
 bool rebuildTerrainTiles(RzContext* ctx);   // blocks only (rzSetTileMap)
@@ -752,9 +757,11 @@ Vec3 lightDirection();
 // in 10 signed bits). It need not come normalised; the null one (degenerate
 // triangle) becomes "down", which stays in the shade.
 uint32_t packNormal(Vec3 n);
-// TerrainVertex's layout in the bound VAO (terrain, continuation and wheels):
-// 0 position, 1 colour, 2 (u, v, block, -), 3 normal
+// TerrainVertex's layout in the bound VAO (terrain and continuation):
+// 0 position, 2 (u, v, block, -), 3 normal
 void setTerrainVertexLayout();
+// WheelVertex's layout in the bound VAO (the tyres): 0 position, 1 colour, 3 normal
+void setWheelVertexLayout();
 // GpuVertex's layout in the bound VAO (objects and the wheels' faces):
 // 0 position, 1 normal, 2 (u, v)
 void setObjectVertexLayout();

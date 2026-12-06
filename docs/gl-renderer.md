@@ -23,7 +23,7 @@ A web-only copy of renderizeitor (github.com/harrison3000/renderizeitor), compil
 | `rz_api.cpp` | the C API entry points, errors (`rzGetError`), size, fog, camera mode setters |
 | `rz_render.cpp` | program creation (all shaders compiled at once, `startPrograms`/`linkProgram`), `createRenderer`, **`renderFrame`** (the frame's passes) |
 | `rz_camera.cpp` | the cameras (chase with "bubble" against terrain, frozen, internal, overview, free, retarget flights), `updateCamera` -> view-projection |
-| `rz_terrain.cpp` | the terrain mesh (256x256 grid, chunks of 16x16 quads with bounds for culling), height palette, tile atlas mip levels, shadow-depth meshes with LOD (merged flat quads, 3 levels), `drawTerrain`, `updateTerrain` (ice breaking) |
+| `rz_terrain.cpp` | the terrain mesh (256x256 grid, chunks of 16x16 quads with bounds for culling), tile atlas mip levels, shadow-depth meshes with LOD (merged flat quads, 3 levels), `drawTerrain`, `updateTerrain` (ice breaking) |
 | `rz_border.cpp` | the world past the map: "skirt" (generated terrain continuation with noise, bands of coarser LOD) and the boundary wall |
 | `rz_shadow.cpp` | cascaded shadow maps: cascades 0/1 (terrain + objects every frame), 2 (terrain only, redone when the eye moves far); "overview" mode = one map of the whole terrain; texel snapping |
 | `rz_object.cpp` | objects (cars): convex polygons fanned into triangles, VBOs, `prepareObjects` (upload of moved vertices, culling by fog and frustum), `drawObjects`, `drawObjectsDepth`, decals |
