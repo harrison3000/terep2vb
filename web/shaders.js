@@ -41,7 +41,7 @@ void shadowCoords(vec4 world, vec3 n, float ndotl) {
 }
 `;
 
-// Needs vWorld (world position) in the fragment shader.
+// shadowTerm takes the pixel's distance to the eye (the cascade's choice).
 const shadowFragGLSL = `
 in vec3 vShadow0;
 #if CASCADES == 3
@@ -68,9 +68,8 @@ float shadowLit(float cascade, vec3 c) {
 #if CASCADES == 1
 // A single cascade (medium quality): up to uCascade.y, fading over the band of
 // uCascade.z before it; the overview uses the same layer.
-float shadowTerm() {
+float shadowTerm(float d) {
     if (uCascadeOnlyFar != 0) return shadowLit(0.0, vShadow0);
-    float d = length(vWorld - uEye);
     float b = uCascade.z;
     if (d < uCascade.y - b) return shadowLit(0.0, vShadow0);
     if (d < uCascade.y) return mix(shadowLit(0.0, vShadow0), 1.0, (d - (uCascade.y - b)) / b);
@@ -79,9 +78,8 @@ float shadowTerm() {
 #else
 // Cascades (rz_shadow.cpp): picks by the distance to the eye; in a band of
 // uCascade.z before each split, blends the two neighbours. Overview: only 2.
-float shadowTerm() {
+float shadowTerm(float d) {
     if (uCascadeOnlyFar != 0) return shadowLit(2.0, vShadow2);
-    float d = length(vWorld - uEye);
     float b = uCascade.z;
     if (d < uCascade.x - b) return shadowLit(0.0, vShadow0);
     if (d < uCascade.x)
@@ -95,16 +93,16 @@ float shadowTerm() {
 `;
 
 // Fog: smoothstep of the distance to uFogOrigin between uFogStart and uFogEnd, in
-// the colour uFogColor (the background's). Needs vWorld.
+// the colour uFogColor (the background's). The terrain's per vertex, the tyres' per pixel.
 const fogGLSL = `
 uniform int   uFogOn;
 uniform float uFogStart, uFogEnd;
 uniform vec3  uFogColor;
 uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
 // Fog factor (0 clear, 1 only fog)
-float fogFactor() {
+float fogFactor(vec3 world) {
     if (uFogOn == 0) return 0.0;
-    return smoothstep(uFogStart, uFogEnd, length(vWorld - uFogOrigin));
+    return smoothstep(uFogStart, uFogEnd, length(world - uFogOrigin));
 }
 `;
 
@@ -121,30 +119,39 @@ layout(location = 2) in vec4 aUvLayer;    // u, v in {0, 1}; block 0..255; -
 layout(location = 3) in vec4 aNormal;     // the face's normal (10 bits per axis)
 uniform mat4 uViewProj;
 uniform vec3  uLight;                     // direction to the light (normalised)
+uniform float uShadowTerminator;
+uniform vec3  uEye;
 ${lightGLSL}
 ${shadowVertGLSL}
+${fogGLSL}
 flat out int   vLayer;
 flat out float vLight;                    // the triangle's flat light, kShade..1
-out vec2 vUV;
-out vec3 vWorld;                          // for the fog
-out float vNdotL;                         // normal · light (shadow at the terminator)
+flat out float vLit;                      // 0..1: the terminator (shadowFragGLSL), before the map
+out vec2  vUV;
+out float vFog;                           // fogFactor
+out float vEyeDist;                       // distance to the eye: the cascade's choice
+// The fog and the distance are interpolated from the corners: the error, on a
+// triangle of one tile, is well below a tile (the fog's band is ~12 tiles wide)
 
 void main() {
     vec3 n = normalize(aNormal.xyz);      // packNormal: 10 bits per axis
-    vNdotL = dot(n, uLight);
-    vLight = faceLight(vNdotL);
+    float ndotl = dot(n, uLight);         // the face's: the same at the three corners
+    vLight = faceLight(ndotl);
+    vLit   = smoothstep(0.0, uShadowTerminator, ndotl);
     vUV    = aUvLayer.xy;
     vLayer = int(aUvLayer.z);
     vec4 world = vec4(aPosition, 1.0);
-    shadowCoords(world, n, vNdotL);
-    vWorld = world.xyz;
+    shadowCoords(world, n, ndotl);
+    vFog     = fogFactor(world.xyz);
+    vEyeDist = length(world.xyz - uEye);
     gl_Position = uViewProj * world;
 }
 `,
 
 // Fixed filter, sampler state only: nearest within the mipmap level and
-// linear blending between levels (GL_NEAREST_MIPMAP_LINEAR); textureGrad with the
-// derivatives taken before the fog's branch.
+// linear blending between levels (GL_NEAREST_MIPMAP_LINEAR). The light, the fog
+// and the distance come from the vertex: no early return for the fog (the pixels
+// only in fog are ~1%), so the atlas read is in uniform control flow.
 // The texel is multiplied by the triangle's light (faceLight); in the cast shadow, by kShade.
 // The output has alpha 0 (the canvas is opaque: alpha false in webgl.js).
 'terrain.frag': `precision highp float;
@@ -153,34 +160,27 @@ precision highp sampler2DArray;
 precision highp sampler2DArrayShadow;
 flat in int   vLayer;
 flat in float vLight;
-in vec2 vUV;
-in vec3 vWorld;
-in float vNdotL;
+flat in float vLit;
+in vec2  vUV;
+in float vFog;
+in float vEyeDist;
 uniform sampler2DArray  uAtlas;
+uniform vec3 uFogColor;
 ${lightGLSL}
 ${shadowFragGLSL}
-${fogGLSL}
 out vec4 fragColor;
 
 void main() {
-    // Derivatives before any branch: the fog leaves early in some of the pixels
-    vec2 dUVx = dFdx(vUV), dUVy = dFdy(vUV);
-    float fog = fogFactor();
-    if (fog >= 1.0) {                        // only fog: neither texture nor shadow
-        fragColor = vec4(uFogColor, 0.0);
-        return;
-    }
-    float lit   = smoothstep(0.0, uShadowTerminator, vNdotL);
-    if (lit > 0.0) lit *= shadowTerm();                     // turned from the light: no need to read the map
+    float lit = vLit;
+    if (lit > 0.0 && vFog < 1.0) lit *= shadowTerm(vEyeDist);   // turned from the light or only fog: no read
     float light = mix(kShade, vLight, lit);
-    vec3 uvw = vec3(vUV, float(vLayer));
-    vec4 tex = textureGrad(uAtlas, uvw, dUVx, dUVy);         // nearest in the level, linear between levels
+    vec4 tex = texture(uAtlas, vec3(vUV, float(vLayer)));     // nearest in the level, linear between levels
 #ifdef TERRAIN_HOLES
     // the PCX's index 255: transparent. Only in the variant for the blocks that have
     // it (RzContext::blockClass): a discard turns off early-Z for every pixel
     if (tex.a < 0.5) discard;
 #endif
-    fragColor = vec4(mix(tex.rgb * light, uFogColor, fog), 0.0);
+    fragColor = vec4(mix(tex.rgb * light, uFogColor, vFog), 0.0);
 }
 `,
 
@@ -225,9 +225,9 @@ ${fogGLSL}
 out vec4 fragColor;
 
 void main() {
-    float fog = fogFactor();
+    float fog = fogFactor(vWorld);
     float lit = smoothstep(0.0, uShadowTerminator, vNdotL);
-    if (lit > 0.0 && fog < 1.0) lit *= shadowTerm();
+    if (lit > 0.0 && fog < 1.0) lit *= shadowTerm(length(vWorld - uEye));
     fragColor = vec4(mix(vColor * mix(kShade, vLight, lit), uFogColor, fog), 0.0);
 }
 `,
