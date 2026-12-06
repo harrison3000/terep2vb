@@ -3,22 +3,26 @@
 // The legacy has a compact array (a sprite that dies makes the following
 // ones move up a position), so there is no id: rzSetSprites gets the whole
 // array and replaces the previous one. The renderer keeps no state per sprite.
+// The host's own (rzSetMarkerSprites: the page's checkpoints, their puffs of
+// smoke) are a second list, with a colour of the host's; both are sorted and
+// drawn together.
 //
 // Each sprite: centre (tiles), diameter (tiles) and type.
 //   Debris: colour index in the game's palette (that of the block atlas; with
 //     no atlas, a grey ramp). The shape is a noise texture like Paint's
 //     "spray" (kSpriteClicks clicks of dots near the centre), with
 //     kSpriteFrames variations in an array texture; each sprite's picture
-//     turns every kSpriteFrameTicks frames, offset by its position in the
-//     array, so it does not look still.
-//   Smoke: a white disc with low frequency 3D value noise, worked out in the
-//     shader (x, y in the disc + centre in the world, z = time), so it changes
-//     by itself and follows the sprite without jumping when the array is compacted.
-//     Alpha = noise x opacity, with the disc's edge smoothed.
+//     turns every kSpriteFrameTicks frames, offset by its position in its
+//     list, so it does not look still.
+//   Smoke: the same path, white (the markers': their colour) and unlit:
+//     kSmokeFrames pictures after the debris' in the array texture, a loop of soft 3D value noise (buildSmokeFrames: x, y in
+//     the disc, z the time) with the disc's edge smoothed; each sprite runs through
+//     it every kSmokeFrameTicks frames, offset by its position in its list.
+//     Alpha = picture x opacity.
 //
 // Drawing: after the glass (smoke in front of a glass does not come out
 // tinted) and before the boundary wall. Ordinary alpha blending, sorted back
-// to front on the CPU (up to kMaxSprites), writing neither depth nor the
+// to front on the CPU (up to kMaxSprites + kMaxMarkerSprites), writing neither depth nor the
 // destination's alpha, no culling. Colour = palette x the light of a face
 // pointing up (as the flat ground), with fog. Neither casts nor receives a shadow.
 //
@@ -50,7 +54,8 @@ uint32_t hashU32(uint32_t h) {
 void buildNoiseTexture(RzContext* ctx) {
     constexpr int32_t N = kSpriteNoiseSize;
     constexpr int32_t kLevels = 7;                         // 64 .. 1
-    std::vector<uint8_t> level0(size_t(N) * N * kSpriteFrames, 0);
+    constexpr int32_t kLayers = kSpriteFrames + kSmokeFrames;   // the debris', then the smoke's
+    std::vector<uint8_t> level0(size_t(N) * N * kLayers, 0);
     std::vector<uint8_t> hits(size_t(N) * N), hit(size_t(N) * N);
     uint32_t seed = 12345u;
     auto rnd = [&]() { seed = hashU32(seed + 0x9E3779B9u); return float(seed & 0xFFFFFFu) / 16777216.0f; };
@@ -78,6 +83,7 @@ void buildNoiseTexture(RzContext* ctx) {
             }
         }
     }
+    buildSmokeFrames(level0.data() + size_t(kSpriteFrames) * N * N, N, kSmokeFrames);
 
     glGenTextures(1, &ctx->spriteNoiseTex);
     glBindTexture(GL_TEXTURE_2D_ARRAY, ctx->spriteNoiseTex);
@@ -85,12 +91,12 @@ void buildNoiseTexture(RzContext* ctx) {
     std::vector<uint8_t> cur = level0, next;
     int32_t side = N;
     for (int32_t level = 0; level < kLevels; ++level) {
-        glTexImage3D(GL_TEXTURE_2D_ARRAY, level, GL_R8, side, side, kSpriteFrames, 0,
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, level, GL_R8, side, side, kLayers, 0,
                      GL_RED, GL_UNSIGNED_BYTE, cur.data());
         if (side == 1) break;
         const int32_t half = side / 2;
-        next.assign(size_t(half) * half * kSpriteFrames, 0);
-        for (int32_t f = 0; f < kSpriteFrames; ++f) {
+        next.assign(size_t(half) * half * kLayers, 0);
+        for (int32_t f = 0; f < kLayers; ++f) {
             const uint8_t* s = cur.data() + size_t(f) * side * side;
             uint8_t* d = next.data() + size_t(f) * half * half;
             for (int32_t y = 0; y < half; ++y)
@@ -129,15 +135,15 @@ bool createSprites(RzContext* ctx) {
     p.right    = glGetUniformLocation(p.program, "uRight");
     p.up       = glGetUniformLocation(p.program, "uUp");
     p.noise    = glGetUniformLocation(p.program, "uNoise");
-    p.time     = glGetUniformLocation(p.program, "uTime");
     initFogUniforms(p.program, p.fog);
     glUseProgram(p.program);
     initLightUniforms(p.program);
     glUniform1i(p.noise, 0);                      // texture unit 0
 
     ctx->sprites.reserve(kMaxSprites);
-    ctx->spriteOrder.reserve(kMaxSprites);
-    ctx->spriteStaging.resize(size_t(kMaxSprites));
+    ctx->markerSprites.reserve(kMaxMarkerSprites);
+    ctx->spriteOrder.reserve(kMaxSprites + kMaxMarkerSprites);
+    ctx->spriteStaging.resize(size_t(kMaxSprites + kMaxMarkerSprites));
     setSpritePalette(ctx, nullptr);
     buildNoiseTexture(ctx);
 
@@ -173,24 +179,26 @@ void destroySprites(RzContext* ctx) {
 
 // After the glass, before the wall
 void drawSprites(RzContext* ctx, const Mat4& viewProj) {
-    if (ctx->sprites.empty()) return;
+    if (ctx->sprites.empty() && ctx->markerSprites.empty()) return;
 
-    // Back to front order (depth along the camera's front);
-    // those entirely past the fog are left out
+    // Back to front order (depth along the camera's front), both lists
+    // together; those with no opacity or entirely past the fog are left out
     const Vec3 eye = ctx->eyePos, fwd = ctx->camForward;
     const float reach = ctx->fogFar;
     ctx->spriteOrder.clear();
-    for (int32_t i = 0; i < int32_t(ctx->sprites.size()); ++i) {
-        const Sprite& s = ctx->sprites[size_t(i)];
-        const Vec3 d = s.center - eye;
-        if (ctx->fogOn) {
-            const Vec3 dFog = s.center - ctx->fogOrigin;
-            const float lim = reach + s.radius;
-            if (dot(dFog, dFog) > lim * lim) continue;
+    for (const std::vector<Sprite>* list : { &ctx->sprites, &ctx->markerSprites }) {
+        for (const Sprite& s : *list) {
+            if (!(s.opacity > 0.0f)) continue;                // nothing to see
+            const Vec3 d = s.center - eye;
+            if (ctx->fogOn) {
+                const Vec3 dFog = s.center - ctx->fogOrigin;
+                const float lim = reach + s.radius;
+                if (dot(dFog, dFog) > lim * lim) continue;
+            }
+            const float depth = dot(d, fwd);
+            if (depth < -s.radius) continue;                  // all behind the eye
+            ctx->spriteOrder.push_back({ depth, &s });
         }
-        const float depth = dot(d, fwd);
-        if (depth < -s.radius) continue;                      // all behind the eye
-        ctx->spriteOrder.push_back({ depth, i });
     }
     if (ctx->spriteOrder.empty()) return;
     std::sort(ctx->spriteOrder.begin(), ctx->spriteOrder.end(),
@@ -198,10 +206,13 @@ void drawSprites(RzContext* ctx, const Mat4& viewProj) {
 
     // One record per sprite, in drawing order
     const uint32_t tick = uint32_t(ctx->frameTime) / uint32_t(kSpriteFrameTicks);
+    const uint32_t smokeTick = uint32_t(ctx->frameTime) / uint32_t(kSmokeFrameTicks);
     SpriteInstance* v = ctx->spriteStaging.data();
     for (const SpriteKey& k : ctx->spriteOrder) {
-        const Sprite& s = ctx->sprites[size_t(k.index)];
-        const int8_t frame = int8_t((tick + uint32_t(k.index) * 3u) % uint32_t(kSpriteFrames));
+        const Sprite& s = *k.sprite;
+        const int8_t frame = s.type == RZ_SPRITE_SMOKE    // its own pictures (the shader: unlit)
+            ? int8_t(kSpriteFrames + int32_t((smokeTick + s.phase * 3u) % uint32_t(kSmokeFrames)))
+            : int8_t((tick + s.phase * 3u) % uint32_t(kSpriteFrames));
         *v++ = { s.center.x, s.center.y, s.center.z, s.radius, s.opacity, frame, int8_t(s.type), {}, s.color };
     }
     const GLsizei count = GLsizei(ctx->spriteOrder.size());
@@ -216,7 +227,6 @@ void drawSprites(RzContext* ctx, const Mat4& viewProj) {
     glUniform3f(p.up, ctx->camUp.x, ctx->camUp.y, ctx->camUp.z);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D_ARRAY, ctx->spriteNoiseTex);
-    glUniform1f(p.time, fmodf(ctx->frameTime * (kSmokeNoiseSpeed / 60.0f), 1000.0f));
     bindFog(ctx, p.fog);
 
     glDisable(GL_CULL_FACE);
@@ -231,6 +241,38 @@ void drawSprites(RzContext* ctx, const Mat4& viewProj) {
     glDisable(GL_BLEND);
 }
 
+// Checks a list of the host's and converts it into out (nothing changes on an
+// error): the colours of the palette (the game's smoke: white) with rgb < 0,
+// or rgb for all of them
+int32_t setSpriteList(RzContext* ctx, const char* fn, const RzSprite* sprites, int32_t count, int32_t max,
+                      std::vector<Sprite>& out, int64_t rgb) {
+    if (count < 0 || (count > 0 && !sprites)) return recordError(ctx, fn, RZ_ERR_INVALID_ARG);
+    if (count > max) return recordError(ctx, fn, RZ_ERR_SIZE);
+    for (int32_t i = 0; i < count; ++i) {
+        const RzSprite& s = sprites[i];
+        if (!(s.size > 0.0f && s.size < 1.0e6f)) return recordError(ctx, fn, RZ_ERR_INVALID_ARG);   // catches NaN
+        if (!validCoord(s.x) || !validCoord(s.y) || !validCoord(s.z)) return recordError(ctx, fn, RZ_ERR_INVALID_ARG);
+        if (s.type != RZ_SPRITE_DEBRIS && s.type != RZ_SPRITE_SMOKE) return recordError(ctx, fn, RZ_ERR_INVALID_ARG);
+        if (!(s.opacity >= 0.0f && s.opacity < 1.0e6f)) return recordError(ctx, fn, RZ_ERR_INVALID_ARG);   // catches NaN
+    }
+    const float scale = ctx->cellSize;
+    out.clear();                                               // capacity reserved: does not allocate
+    for (int32_t i = 0; i < count; ++i) {
+        const RzSprite& s = sprites[i];
+        Sprite d;
+        d.center  = { s.x * scale, s.z * scale, s.y * scale }; // (column, height, row)
+        d.radius  = 0.5f * s.size * scale;
+        d.type    = s.type;
+        d.opacity = s.opacity;
+        d.phase   = uint32_t(i);
+        d.color   = rgb >= 0 ? uint32_t(rgb)
+                  : s.type == RZ_SPRITE_SMOKE ? 0x00FFFFFFu
+                  : ctx->spritePalette[s.color];
+        out.push_back(d);
+    }
+    return RZ_OK;
+}
+
 } // namespace rz
 
 using namespace rz;
@@ -238,30 +280,14 @@ using namespace rz;
 extern "C" {
 
 int32_t rzSetSprites(RzContext* ctx, const RzSprite* sprites, int32_t count) {
-    if (!ctx || count < 0 || (count > 0 && !sprites)) return recordError(ctx, "rzSetSprites", RZ_ERR_INVALID_ARG);
-    if (count > kMaxSprites) return recordError(ctx, "rzSetSprites", RZ_ERR_SIZE);
-    for (int32_t i = 0; i < count; ++i) {
-        const RzSprite& s = sprites[i];
-        if (!(s.size > 0.0f && s.size < 1.0e6f)) return recordError(ctx, "rzSetSprites", RZ_ERR_INVALID_ARG);   // catches NaN
-        if (!validCoord(s.x) || !validCoord(s.y) || !validCoord(s.z)) {
-            return recordError(ctx, "rzSetSprites", RZ_ERR_INVALID_ARG);
-        }
-        if (s.type != RZ_SPRITE_DEBRIS && s.type != RZ_SPRITE_SMOKE) return recordError(ctx, "rzSetSprites", RZ_ERR_INVALID_ARG);
-        if (!(s.opacity >= 0.0f && s.opacity < 1.0e6f)) return recordError(ctx, "rzSetSprites", RZ_ERR_INVALID_ARG);   // catches NaN
-    }
-    const float scale = ctx->cellSize;
-    ctx->sprites.clear();                                      // capacity reserved: does not allocate
-    for (int32_t i = 0; i < count; ++i) {
-        const RzSprite& s = sprites[i];
-        Sprite d;
-        d.center = { s.x * scale, s.z * scale, s.y * scale };   // (column, height, row)
-        d.radius = 0.5f * s.size * ctx->cellSize;
-        d.type   = s.type;
-        d.opacity = s.opacity;
-        d.color  = ctx->spritePalette[s.color];
-        ctx->sprites.push_back(d);
-    }
-    return RZ_OK;
+    if (!ctx) return recordError(ctx, "rzSetSprites", RZ_ERR_INVALID_ARG);
+    return setSpriteList(ctx, "rzSetSprites", sprites, count, kMaxSprites, ctx->sprites, -1);
+}
+
+int32_t rzSetMarkerSprites(RzContext* ctx, const RzSprite* sprites, int32_t count, uint32_t rgb) {
+    if (!ctx) return recordError(ctx, "rzSetMarkerSprites", RZ_ERR_INVALID_ARG);
+    return setSpriteList(ctx, "rzSetMarkerSprites", sprites, count, kMaxMarkerSprites, ctx->markerSprites,
+                         int64_t(rgb & 0x00FFFFFFu));
 }
 
 } // extern "C"

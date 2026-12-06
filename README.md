@@ -76,8 +76,8 @@ page needs to be served, not opened as a file:
 
     make web && python3 -m http.server -d web
 
-and then http://localhost:8000. The sound is the same AdLib emulation (Nuked-OPL3, in the module
-too, played through an AudioWorklet), and a minimap in the bottom right corner of the window. Both renderers: the software one, and the OpenGL one, drawn with WebGL 2:
+and then http://localhost:8000. The sound is the same AdLib emulation (Nuked-OPL3, in its own small module,
+web/opl.wasm, run inside an AudioWorklet on the game's register writes), and a minimap in the bottom right corner of the window. Both renderers: the software one, and the OpenGL one, drawn with WebGL 2:
 `host_web/gl_renderer.cpp` (the game's side) and `host_web/rz`, the renderer itself (from Harrison's
 [renderizeitor](https://github.com/harrison3000/renderizeitor): PCX files from memory, the page's
 canvas), whose WebGL calls are imports of the module done one for one by `web/webgl.js`; its GLSL
@@ -166,7 +166,7 @@ common/
 host_web/       the web host (WebAssembly): web_main.cpp, and the OpenGL renderer with WebGL 2,
                 gl_renderer.cpp and rz/ (the renderer)
 web/            the web page, what is served: index.html, terep2.js, webgl.js, shaders.js,
-                opl_player.js and, once built, terep2.wasm
+                opl_player.js and, once built, terep2.wasm and opl.wasm
 host_test/      the test host (terep2-headless)
   main.cpp      replays a recording of the Win16 port and compares the frames
 data/           the maps (not in the repository)

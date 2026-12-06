@@ -142,7 +142,7 @@ void buildExtendedHeights(RzContext* ctx) {
 
 
 // A cell (c, r)-(c+s, r+s): two triangles with the map's diagonal
-void emitCell(const RzContext* ctx, std::vector<TerrainVertex>& out, const uint32_t* palette,
+void emitCell(const RzContext* ctx, std::vector<TerrainVertex>& out,
               int32_t c, int32_t r, int32_t s, uint8_t layer) {
     const float cs = ctx->cellSize, hs = ctx->heightScale;
     struct Corner { int32_t dc, dr; };
@@ -150,28 +150,20 @@ void emitCell(const RzContext* ctx, std::vector<TerrainVertex>& out, const uint3
                                         { { 1, 0 }, { 0, 1 }, { 1, 1 } } };
     for (const auto& tri : kCorners) {
         Vec3 p[3];
-        float sum = 0.0f;
         for (int32_t k = 0; k < 3; ++k) {
             const int32_t gc = c + tri[k].dc * s, gr = r + tri[k].dr * s;
             const float height = ctx->extHeights[size_t(gr + kSkirtExtent) * kExtSide + size_t(gc + kSkirtExtent)];
-            sum += height;
             p[k] = { float(gc) * cs, height * hs, float(gr) * cs };
         }
         const uint32_t normal = packNormal(cross(p[1] - p[0], p[2] - p[0]));
-        int32_t idx = int32_t(sum + 0.5f);
-        if (idx > kPaletteSize - 1) idx = kPaletteSize - 1;
-        const uint32_t color = palette[idx];
         for (int32_t k = 0; k < 3; ++k) {
-            out.push_back({ p[k].x, p[k].y, p[k].z, color,
+            out.push_back({ p[k].x, p[k].y, p[k].z,
                             uint8_t(tri[k].dc), uint8_t(tri[k].dr), layer, 0, normal });
         }
     }
 }
 
 void buildSkirtMesh(RzContext* ctx) {
-    uint32_t palette[kPaletteSize];
-    buildPalette(palette);
-
     std::vector<TerrainVertex>& mesh = ctx->skirtStaging;   // reused (allocates only the 1st time)
     mesh.clear();
     mesh.reserve(size_t(60000) * 3);
@@ -196,7 +188,7 @@ void buildSkirtMesh(RzContext* ctx) {
                 for (int32_t c = lo; c < hi; c += step) {
                     if (r >= inLo && r < inHi && c >= inLo && c < inHi) continue;
                     if (regionOf(c, r) != region) continue;
-                    emitCell(ctx, mesh, palette, c, r, step, skirtTile(ctx, c, r));
+                    emitCell(ctx, mesh, c, r, step, skirtTile(ctx, c, r));
                 }
             }
         }

@@ -59,14 +59,14 @@ Vec3 unpackNormal(uint32_t p) {
 }
 
 // A tyre's triangle with a normal per vertex (smooth shading, not flat).
-void emitSmooth(TerrainVertex*& out, Vec3 a, Vec3 b, Vec3 c, Vec3 na, Vec3 nb, Vec3 nc) {
+void emitSmooth(WheelVertex*& out, Vec3 a, Vec3 b, Vec3 c, Vec3 na, Vec3 nb, Vec3 nc) {
     if (reversed(a, b, c, na + nb + nc)) {
         std::swap(b, c);
         std::swap(nb, nc);
     }
-    *out++ = { a.x, a.y, a.z, kWheelColor, 0, 0, 0, 0, packNormal(na) };
-    *out++ = { b.x, b.y, b.z, kWheelColor, 0, 0, 0, 0, packNormal(nb) };
-    *out++ = { c.x, c.y, c.z, kWheelColor, 0, 0, 0, 0, packNormal(nc) };
+    *out++ = { a.x, a.y, a.z, packNormal(na) };
+    *out++ = { b.x, b.y, b.z, packNormal(nb) };
+    *out++ = { c.x, c.y, c.z, packNormal(nc) };
 }
 
 // A corner of a face's disc: the position p and, in the atlas's square, the
@@ -167,12 +167,12 @@ void buildWheels(Object& o) {
     const uint32_t nOut = packNormal(ax), nIn = packNormal(scale(ax, -1.0f));
 
     const bool textured = o.wheelFacesSet;
-    TerrainVertex* const flat0 = o.wheelStaging.data();
+    WheelVertex*   const flat0 = o.wheelStaging.data();
     GpuVertex*     const cap0  = o.wheelCapStaging.data();
-    TerrainVertex* out = flat0;
+    WheelVertex*   out = flat0;
     GpuVertex*     cap = cap0;
     for (int32_t i = 0; i < 4; ++i) {
-        TerrainVertex* const outStart = out;
+        WheelVertex*   const outStart = out;
         GpuVertex*     const capStart = cap;
         const bool plusIsOuter = o.wheelPlusOuter[i] != 0;   // is the +axle cap the outer one?
 
@@ -282,7 +282,7 @@ void buildWheels(Object& o) {
     o.wheelCapVerts  = int32_t(cap - cap0);
 
     glBindBuffer(GL_ARRAY_BUFFER, o.wheelVbo);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(size_t(o.wheelFlatVerts) * sizeof(TerrainVertex)),
+    glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(size_t(o.wheelFlatVerts) * sizeof(WheelVertex)),
                     o.wheelStaging.data());
     if (o.wheelCapVerts > 0) {
         glBindBuffer(GL_ARRAY_BUFFER, o.wheelCapVbo);
@@ -443,9 +443,9 @@ int32_t rzSetObjectWheels(RzContext* ctx, int32_t id, const RzWheel* wheels) {
         glGenBuffers(1, &o.wheelVbo);
         glBindVertexArray(o.wheelVao);
         glBindBuffer(GL_ARRAY_BUFFER, o.wheelVbo);
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(o.wheelStaging.size() * sizeof(TerrainVertex)),
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(o.wheelStaging.size() * sizeof(WheelVertex)),
                      nullptr, GL_DYNAMIC_DRAW);
-        setTerrainVertexLayout();
+        setWheelVertexLayout();
 
         o.wheelCapStaging.resize(size_t(4) * kWheelCapVerts);  // textured faces
         glGenVertexArrays(1, &o.wheelCapVao);

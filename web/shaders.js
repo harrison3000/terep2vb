@@ -11,6 +11,8 @@
 // To adjust how dark the shaded part gets: kShadeLevel (0 black, 1 no shading).
 const kFullLightAngle = 45.0;   // degrees
 const kShadeLevel     = 0.45;
+// The tyres' colour (wheel.frag): nearly black, so the light still shows
+const kTyreGrey       = 0x1C;
 const lightGLSL = `
 const float kShade = ${kShadeLevel.toFixed(4)};
 const float kFullLight = ${(kFullLightAngle * Math.PI / 180).toFixed(6)};   // radians
@@ -41,7 +43,7 @@ void shadowCoords(vec4 world, vec3 n, float ndotl) {
 }
 `;
 
-// Needs vWorld (world position) in the fragment shader.
+// shadowTerm takes the pixel's distance to the eye (the cascade's choice).
 const shadowFragGLSL = `
 in vec3 vShadow0;
 #if CASCADES == 3
@@ -68,9 +70,8 @@ float shadowLit(float cascade, vec3 c) {
 #if CASCADES == 1
 // A single cascade (medium quality): up to uCascade.y, fading over the band of
 // uCascade.z before it; the overview uses the same layer.
-float shadowTerm() {
+float shadowTerm(float d) {
     if (uCascadeOnlyFar != 0) return shadowLit(0.0, vShadow0);
-    float d = length(vWorld - uEye);
     float b = uCascade.z;
     if (d < uCascade.y - b) return shadowLit(0.0, vShadow0);
     if (d < uCascade.y) return mix(shadowLit(0.0, vShadow0), 1.0, (d - (uCascade.y - b)) / b);
@@ -79,9 +80,8 @@ float shadowTerm() {
 #else
 // Cascades (rz_shadow.cpp): picks by the distance to the eye; in a band of
 // uCascade.z before each split, blends the two neighbours. Overview: only 2.
-float shadowTerm() {
+float shadowTerm(float d) {
     if (uCascadeOnlyFar != 0) return shadowLit(2.0, vShadow2);
-    float d = length(vWorld - uEye);
     float b = uCascade.z;
     if (d < uCascade.x - b) return shadowLit(0.0, vShadow0);
     if (d < uCascade.x)
@@ -95,25 +95,24 @@ float shadowTerm() {
 `;
 
 // Fog: smoothstep of the distance to uFogOrigin between uFogStart and uFogEnd, in
-// the colour uFogColor (the background's). Needs vWorld.
+// the colour uFogColor (the background's). The terrain's per vertex, the tyres' per pixel.
 const fogGLSL = `
 uniform int   uFogOn;
 uniform float uFogStart, uFogEnd;
 uniform vec3  uFogColor;
 uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
 // Fog factor (0 clear, 1 only fog)
-float fogFactor() {
+float fogFactor(vec3 world) {
     if (uFogOn == 0) return 0.0;
-    return smoothstep(uFogStart, uFogEnd, length(vWorld - uFogOrigin));
+    return smoothstep(uFogStart, uFogEnd, length(world - uFogOrigin));
 }
 `;
 
 export const shaders = {
 
 // Terrain: mesh built on the CPU at loading (rz_terrain.cpp), a vertex per
-// triangle corner, with (u, v, block) and the face's normal (the vertex's
-// colour, attribute 1, is the tyres'). Always textured: without a map's atlas,
-// the renderer binds a fallback one (rz_render.cpp). Flat light by the angle to
+// triangle corner (TerrainVertex), with (u, v, block) and the face's normal.
+// Always textured: without a map's atlas, the renderer binds a fallback one (rz_render.cpp). Flat light by the angle to
 // the light (faceLight), per triangle (the three vertices have the same normal;
 // `flat` takes the last one's).
 'terrain.vert': `layout(location = 0) in vec3 aPosition;
@@ -121,30 +120,39 @@ layout(location = 2) in vec4 aUvLayer;    // u, v in {0, 1}; block 0..255; -
 layout(location = 3) in vec4 aNormal;     // the face's normal (10 bits per axis)
 uniform mat4 uViewProj;
 uniform vec3  uLight;                     // direction to the light (normalised)
+uniform float uShadowTerminator;
+uniform vec3  uEye;
 ${lightGLSL}
 ${shadowVertGLSL}
+${fogGLSL}
 flat out int   vLayer;
 flat out float vLight;                    // the triangle's flat light, kShade..1
-out vec2 vUV;
-out vec3 vWorld;                          // for the fog
-out float vNdotL;                         // normal · light (shadow at the terminator)
+flat out float vLit;                      // 0..1: the terminator (shadowFragGLSL), before the map
+out vec2  vUV;
+out float vFog;                           // fogFactor
+out float vEyeDist;                       // distance to the eye: the cascade's choice
+// The fog and the distance are interpolated from the corners: the error, on a
+// triangle of one tile, is well below a tile (the fog's band is ~12 tiles wide)
 
 void main() {
     vec3 n = normalize(aNormal.xyz);      // packNormal: 10 bits per axis
-    vNdotL = dot(n, uLight);
-    vLight = faceLight(vNdotL);
+    float ndotl = dot(n, uLight);         // the face's: the same at the three corners
+    vLight = faceLight(ndotl);
+    vLit   = smoothstep(0.0, uShadowTerminator, ndotl);
     vUV    = aUvLayer.xy;
     vLayer = int(aUvLayer.z);
     vec4 world = vec4(aPosition, 1.0);
-    shadowCoords(world, n, vNdotL);
-    vWorld = world.xyz;
+    shadowCoords(world, n, ndotl);
+    vFog     = fogFactor(world.xyz);
+    vEyeDist = length(world.xyz - uEye);
     gl_Position = uViewProj * world;
 }
 `,
 
 // Fixed filter, sampler state only: nearest within the mipmap level and
-// linear blending between levels (GL_NEAREST_MIPMAP_LINEAR); textureGrad with the
-// derivatives taken before the fog's branch.
+// linear blending between levels (GL_NEAREST_MIPMAP_LINEAR). The light, the fog
+// and the distance come from the vertex: no early return for the fog (the pixels
+// only in fog are ~1%), so the atlas read is in uniform control flow.
 // The texel is multiplied by the triangle's light (faceLight); in the cast shadow, by kShade.
 // The output has alpha 0 (the canvas is opaque: alpha false in webgl.js).
 'terrain.frag': `precision highp float;
@@ -153,49 +161,40 @@ precision highp sampler2DArray;
 precision highp sampler2DArrayShadow;
 flat in int   vLayer;
 flat in float vLight;
-in vec2 vUV;
-in vec3 vWorld;
-in float vNdotL;
+flat in float vLit;
+in vec2  vUV;
+in float vFog;
+in float vEyeDist;
 uniform sampler2DArray  uAtlas;
+uniform vec3 uFogColor;
 ${lightGLSL}
 ${shadowFragGLSL}
-${fogGLSL}
 out vec4 fragColor;
 
 void main() {
-    // Derivatives before any branch: the fog leaves early in some of the pixels
-    vec2 dUVx = dFdx(vUV), dUVy = dFdy(vUV);
-    float fog = fogFactor();
-    if (fog >= 1.0) {                        // only fog: neither texture nor shadow
-        fragColor = vec4(uFogColor, 0.0);
-        return;
-    }
-    float lit   = smoothstep(0.0, uShadowTerminator, vNdotL);
-    if (lit > 0.0) lit *= shadowTerm();                     // turned from the light: no need to read the map
+    float lit = vLit;
+    if (lit > 0.0 && vFog < 1.0) lit *= shadowTerm(vEyeDist);   // turned from the light or only fog: no read
     float light = mix(kShade, vLight, lit);
-    vec3 uvw = vec3(vUV, float(vLayer));
-    vec4 tex = textureGrad(uAtlas, uvw, dUVx, dUVy);         // nearest in the level, linear between levels
+    vec4 tex = texture(uAtlas, vec3(vUV, float(vLayer)));     // nearest in the level, linear between levels
 #ifdef TERRAIN_HOLES
     // the PCX's index 255: transparent. Only in the variant for the blocks that have
     // it (RzContext::blockClass): a discard turns off early-Z for every pixel
     if (tex.a < 0.5) discard;
 #endif
-    fragColor = vec4(mix(tex.rgb * light, uFogColor, fog), 0.0);
+    fragColor = vec4(mix(tex.rgb * light, uFogColor, vFog), 0.0);
 }
 `,
 
-// Tyres (rz_wheels.cpp): each wheel's mesh in its own frame (TerrainVertex, the
-// colour in attribute 1, smooth normals), placed by uModel; light per pixel
-// (the normals interpolated), no texture.
+// Tyres (rz_wheels.cpp): each wheel's mesh in its own frame (WheelVertex, smooth
+// normals), placed by uModel; light per pixel (the normals interpolated), no
+// texture, a single colour (kTyreGrey).
 'wheel.vert': `layout(location = 0) in vec3 aPosition;
-layout(location = 1) in vec4 aColor;      // B, G, R, 0 normalised
 layout(location = 3) in vec4 aNormal;     // the vertex's normal (10 bits per axis)
 uniform mat4 uViewProj;
 uniform mat4 uModel;                      // the wheel's position and turn
 uniform vec3  uLight;                     // direction to the light (normalised)
 ${lightGLSL}
 ${shadowVertGLSL}
-flat out vec3 vColor;                     // the base colour, no light
 out float vLight;                         // light by the angle, interpolated
 out vec3 vWorld;
 out float vNdotL;
@@ -204,7 +203,6 @@ void main() {
     vec3 n = normalize(mat3(uModel) * aNormal.xyz);
     vNdotL = dot(n, uLight);
     vLight = faceLight(vNdotL);
-    vColor = aColor.bgr;
     vec4 world = uModel * vec4(aPosition, 1.0);
     shadowCoords(world, n, vNdotL);
     vWorld = world.xyz;
@@ -215,20 +213,20 @@ void main() {
 'wheel.frag': `precision highp float;
 precision highp int;
 precision highp sampler2DArrayShadow;
-flat in vec3 vColor;
 in float vLight;
 in vec3 vWorld;
 in float vNdotL;
+const vec3 kTyre = vec3(${(kTyreGrey / 255).toFixed(6)});
 ${lightGLSL}
 ${shadowFragGLSL}
 ${fogGLSL}
 out vec4 fragColor;
 
 void main() {
-    float fog = fogFactor();
+    float fog = fogFactor(vWorld);
     float lit = smoothstep(0.0, uShadowTerminator, vNdotL);
-    if (lit > 0.0 && fog < 1.0) lit *= shadowTerm();
-    fragColor = vec4(mix(vColor * mix(kShade, vLight, lit), uFogColor, fog), 0.0);
+    if (lit > 0.0 && fog < 1.0) lit *= shadowTerm(length(vWorld - uEye));
+    fragColor = vec4(mix(kTyre * mix(kShade, vLight, lit), uFogColor, fog), 0.0);
 }
 `,
 
@@ -555,89 +553,50 @@ void main() {
 `,
 
 // Sprites (rz_sprites.cpp): a quad facing the camera, opened in the vertex
-// shader from the centre, the radius and the corner (-1/+1); fog.
-//   Debris (type 0): alpha from the noise texture (array, one layer per picture);
-//     colour with the light of a face pointing up, as the flat ground.
-//   Smoke (type 1): a white disc, alpha = 3D value noise (position in the disc
-//     + centre in the world, time) x opacity, with the edge smoothed.
+// shader from the centre, the radius and the corner (-1/+1); fog (per vertex).
+// One path: alpha = the picture (array texture, a layer each: the debris' spray,
+// the smoke's loop) x opacity, in the instance's colour; the debris lit as a face
+// pointing up (the flat ground), the smoke (type 1, white) unlit.
 'sprite.vert': `// One sprite per instance (rz_sprites.cpp): the quad comes from gl_VertexID, six
 // vertices, two triangles
 layout(location = 0) in vec4 aCenterRadius;
-layout(location = 1) in ivec2 aFrameType;   // the noise's picture, type
+layout(location = 1) in ivec2 aFrameType;   // the picture (layer), type
 layout(location = 2) in vec4 aColor;        // B, G, R, 0 normalised
-layout(location = 3) in float aOpacity;     // smoke: multiplier of the noise
+layout(location = 3) in float aOpacity;     // multiplier of the picture's alpha
 uniform mat4 uViewProj;
 uniform vec3 uRight, uUp;
 uniform vec3 uLight;                        // direction to the light (normalised)
+uniform int   uFogOn;
+uniform float uFogStart, uFogEnd;
+uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
 ${lightGLSL}
 out vec3 vUV;
 flat out vec3 vColor;
 flat out float vOpacity;
-flat out int vType;
-flat out vec3 vCenter;
-out vec3 vWorld;
+out float vFog;
 const vec2 kCorners[6] = vec2[6](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
                                  vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
 void main() {
     vec2 corner = kCorners[gl_VertexID];
     vec3 p = aCenterRadius.xyz + (uRight * corner.x + uUp * corner.y) * aCenterRadius.w;
     vUV = vec3(corner * 0.5 + 0.5, float(aFrameType.x));
-    vColor = aColor.bgr * faceLight(uLight.y);
+    vColor = aColor.bgr * (aFrameType.y == 1 ? 1.0 : faceLight(uLight.y));
     vOpacity = aOpacity;
-    vType = aFrameType.y;
-    vCenter = aCenterRadius.xyz;
-    vWorld = p;
+    vFog = uFogOn != 0 ? smoothstep(uFogStart, uFogEnd, length(p - uFogOrigin)) : 0.0;
     gl_Position = uViewProj * vec4(p, 1.0);
 }
 `,
-'sprite.frag': `precision highp float;
-precision highp int;
-precision highp sampler2DArray;
+'sprite.frag': `precision mediump float;
+precision mediump sampler2DArray;
 in vec3 vUV;
 flat in vec3 vColor;
 flat in float vOpacity;
-flat in int vType;
-flat in vec3 vCenter;
-in vec3 vWorld;
+in float vFog;
 uniform sampler2DArray uNoise;
-uniform float uTime;        // seconds x the speed of the smoke's noise
-uniform int   uFogOn;
-uniform float uFogStart, uFogEnd;
-uniform vec3  uFogColor;
-uniform vec3  uFogOrigin;   // eye (following) or the map's centre (overview)
+uniform vec3 uFogColor;
 out vec4 fragColor;
-float hash3(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1) * 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-float valueNoise(vec3 x) {          // 0..1, smooth (cubic interpolation)
-    vec3 i = floor(x), f = fract(x);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash3(i),                   hash3(i + vec3(1.0, 0.0, 0.0)), f.x),
-                   mix(hash3(i + vec3(0.0, 1.0, 0.0)), hash3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-               mix(mix(hash3(i + vec3(0.0, 0.0, 1.0)), hash3(i + vec3(1.0, 0.0, 1.0)), f.x),
-                   mix(hash3(i + vec3(0.0, 1.0, 1.0)), hash3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y), f.z);
-}
 void main() {
-    vec3 color;
-    float a;
-    if (vType == 1) {               // smoke
-        vec2 q = vUV.xy * 2.0 - 1.0;
-        float d = length(q);
-        if (d >= 1.0) discard;
-        vec3 np = vec3(q * 1.6 + vCenter.xz * 0.7 + vec2(vCenter.y * 0.5), uTime);
-        float n = 0.65 * valueNoise(np) + 0.35 * valueNoise(np * 2.03 + 17.0);
-        a = n * (1.0 - smoothstep(0.5, 1.0, d));
-        color = vec3(1.0);
-    } else {                        // debris
-        a = texture(uNoise, vUV).r;
-        color = vColor;
-    }
-    a *= vOpacity;
-    if (a <= 0.0) discard;
-    float fog = uFogOn != 0 ? smoothstep(uFogStart, uFogEnd, length(vWorld - uFogOrigin)) : 0.0;
-    if (fog >= 1.0) discard;
-    fragColor = vec4(mix(color, uFogColor, fog), a);
+    fragColor = vec4(mix(vColor, uFogColor, vFog), texture(uNoise, vUV).r * vOpacity);
 }
 `,
 

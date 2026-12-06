@@ -77,9 +77,11 @@ function wasiImports(getMemory) {
     };
 }
 
-// The sound: the AudioWorklet in opl_player.js plays the samples the module
-// makes as the time advances.
+// The sound: the AudioWorklet in opl_player.js runs the AdLib emulator (its
+// own small module, opl.wasm) on the writes the game's module queues.
 let audio = null, player = null;    // AudioContext, its AudioWorkletNode
+let playerLoading = false;          // the worklet not yet there: the writes wait in the module
+const AUDIO_RESET = 0x80000000;     // the chip as just switched on (as in web_main.cpp)
 
 // Within the click that starts a game (browsers allow sound only then).
 // AudioWorklet needs a secure page (https, or localhost): served over plain
@@ -91,23 +93,32 @@ function startAudio() {
             console.warn('no sound: AudioWorklet needs https (or localhost)');
             return;
         }
-        audio.audioWorklet.addModule('opl_player.js').then(() => {
-            player = new AudioWorkletNode(audio, 'opl-player', { outputChannelCount: [2] });
+        playerLoading = true;
+        Promise.all([
+            WebAssembly.compileStreaming(fetch('opl.wasm')),
+            audio.audioWorklet.addModule('opl_player.js'),
+        ]).then(([module]) => {
+            player = new AudioWorkletNode(audio, 'opl-player',
+                { outputChannelCount: [2], processorOptions: { module } });
             player.connect(audio.destination);
-        }).catch((e) => console.warn('no sound:', e));
+        }).catch((e) => console.warn('no sound:', e)).finally(() => playerLoading = false);
     }
     audio.resume();
 }
 
-function playSamples() {
-    const n = wasm.web_audio_frames();
-    if (!n || !player)
+// The AdLib writes the module queued (in web_start and web_advance), to the
+// worklet: one message an animation frame at most.  While the worklet loads
+// they wait (the game's set up of the chip is among them); with no worklet
+// they are dropped.
+function sendAudio() {
+    const n = wasm.web_audio_count();
+    if (!n || (!player && playerLoading))
         return;
-    const s = new Int16Array(wasm.memory.buffer, wasm.web_audio_samples(), n * 2);
-    const f = new Float32Array(n * 2);
-    for (let i = 0; i < f.length; i++)
-        f[i] = s[i] / 32768;
-    player.port.postMessage(f, [f.buffer]);
+    if (player) {
+        const w = new Uint32Array(wasm.memory.buffer, wasm.web_audio_writes(), n).slice();
+        player.port.postMessage(w, [w.buffer]);
+    }
+    wasm.web_audio_clear();
 }
 
 // The minimap, in the bottom right corner of the window: the map, and a
@@ -503,7 +514,7 @@ async function loadGame(files, name, withCheckpoints, ownCheckpoints) {
         wasm.web_free(pname);
     }
     savePrefs();
-    wasm.web_audio_start($('sound').checked && audio ? audio.sampleRate : 0);
+    wasm.web_audio_start($('sound').checked && audio ? 1 : 0);
     webgl = $('renderer').value === 'webgl';
     const checkpoints = !webgl || !withCheckpoints ? null
         : ownCheckpoints ? new TextDecoder().decode(await ownCheckpoints.read()) : await fetchCheckpoints(name);
@@ -547,8 +558,8 @@ function stop() {
         gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT);
     }
-    if (player)                         // what was queued would play at the start of the next game
-        player.port.postMessage(null);
+    if (player)                         // its notes would play at the start of the next game
+        player.port.postMessage(new Uint32Array([AUDIO_RESET]));
     if (audio)
         audio.suspend();
     $('game').hidden = true;
@@ -632,8 +643,7 @@ function frame(now) {
     const drawn = wasm.web_advance(now - last);
     profiler?.phase(drawn ? 'page' : null);
     last = now;
-    if (!paused)
-        playSamples();
+    sendAudio();
     if (drawn && webgl) {
         checkpointsAfterFrame();
         const overlay = checkpointsOverlayOn();
@@ -726,9 +736,7 @@ function setPaused(on) {
         $('pauseDistanceText').textContent = $('distance').value + ' tiles';
         $('pauseMinimap').checked = $('minimapOn').checked;
         $('pauseFreeze').checked = frozen;
-        if (player)                     // what was queued: not to be heard on resuming
-            player.port.postMessage(null);
-        audio?.suspend();
+        audio?.suspend();               // the chip waits as it is
     } else if (audio && $('sound').checked) {
         audio.resume();
     }

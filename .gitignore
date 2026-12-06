@@ -22,3 +22,4 @@ host/gl_renderer/*.a
 .vscode
 # The web page's build (make web)
 /web/terep2.wasm
+/web/opl.wasm

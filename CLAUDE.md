@@ -24,4 +24,4 @@ tests/      Win16 recordings; tools/  helpers; docs/  these maps
 ```
 
 Rules: comments and docs in English, in the existing style; `data/` (maps) and
-`web/terep2.wasm` are not in git; commit author `harrison3000 <harrison3000@users.noreply.github.com>`.
+`web/terep2.wasm`, `web/opl.wasm` are not in git; commit author `harrison3000 <harrison3000@users.noreply.github.com>`.

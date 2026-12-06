@@ -1,5 +1,5 @@
-// Data derived from the terrain, worked out on the CPU at loading: a mesh with
-// lit flat colours, a palette by height, the atlas's mipmap levels and the bounding sphere.
+// Data derived from the terrain, worked out on the CPU at loading: the mesh,
+// the atlas's mipmap levels and the bounding sphere.
 
 #include <cmath>
 #include <cstring>
@@ -8,37 +8,6 @@
 #include "rz_internal.h"
 
 namespace rz {
-
-namespace {
-
-struct Rgb {
-    float r, g, b;
-};
-
-struct PaletteBand {
-    float lo, hi;       // band of average height, on the byte's scale (inclusive)
-    Rgb   from, to;     // gradient within the band
-};
-
-// Provisional values (spec 7.2).
-constexpr PaletteBand kBands[] = {
-    {   0.0f,  40.0f, {  22.0f,  52.0f, 120.0f }, {  45.0f,  95.0f, 170.0f } },  // water
-    {  41.0f,  60.0f, { 194.0f, 178.0f, 128.0f }, { 212.0f, 196.0f, 146.0f } },  // sand
-    {  61.0f, 150.0f, {  78.0f, 148.0f,  56.0f }, {  38.0f,  98.0f,  34.0f } },  // grass
-    { 151.0f, 210.0f, { 118.0f, 104.0f,  88.0f }, { 152.0f, 142.0f, 132.0f } },  // rock
-    { 211.0f, 255.0f, { 228.0f, 228.0f, 234.0f }, { 255.0f, 255.0f, 255.0f } },  // snow
-};
-
-uint32_t packColor(float r, float g, float b) {
-    auto channel = [](float v) -> uint32_t {
-        if (v <= 0.0f) return 0;
-        if (v >= 255.0f) return 255;
-        return uint32_t(v + 0.5f);
-    };
-    return (channel(r) << 16) | (channel(g) << 8) | channel(b);   // reserved byte = 0
-}
-
-} // namespace
 
 // Transparent texels (alpha 0) get the colour of their opaque neighbours (two
 // dilation passes, 4-neighbours; whatever is left, the opaque ones' average), so
@@ -142,9 +111,6 @@ void setTerrainVertexLayout() {
     const GLsizei stride = sizeof(TerrainVertex);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(0));
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 4, GL_UNSIGNED_BYTE, GL_TRUE, stride,
-                          reinterpret_cast<void*>(offsetof(TerrainVertex, color)));
-    glEnableVertexAttribArray(1);
     glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_FALSE, stride,
                           reinterpret_cast<void*>(offsetof(TerrainVertex, u)));
     glEnableVertexAttribArray(2);
@@ -153,29 +119,20 @@ void setTerrainVertexLayout() {
     glEnableVertexAttribArray(3);
 }
 
-// Palette indexed by the sum of a triangle's 3 heights (0..765).
-void buildPalette(uint32_t* palette) {
-    constexpr float third = 1.0f / 3.0f;
-    for (int sum = 0; sum < kPaletteSize; ++sum) {
-        const float avg = float(sum) * third;
-        const PaletteBand* band = &kBands[0];
-        for (const PaletteBand& b : kBands) {
-            if (avg >= b.lo - 0.5f) band = &b;    // bands in increasing order
-        }
-        float t = (avg - band->lo) / (band->hi - band->lo);
-        if (t < 0.0f) t = 0.0f;
-        if (t > 1.0f) t = 1.0f;
-        palette[sum] = packColor(band->from.r + (band->to.r - band->from.r) * t,
-                                 band->from.g + (band->to.g - band->from.g) * t,
-                                 band->from.b + (band->to.b - band->from.b) * t);
-    }
+void setWheelVertexLayout() {
+    const GLsizei stride = sizeof(WheelVertex);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(0));
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(3, 4, GL_INT_2_10_10_10_REV, GL_TRUE, stride,
+                          reinterpret_cast<void*>(offsetof(WheelVertex, normal)));
+    glEnableVertexAttribArray(3);
 }
 
 // The terrain's mesh (spec 7.1), a vertex per triangle corner:
 // the legacy's diagonal, (c+1, r)–(c, r+1). Corners  1 2  ->  A = 1 3 2, B = 2 3 4:
 //                                                    3 4
 //   A = (c, r), (c, r+1), (c+1, r)      B = (c+1, r), (c, r+1), (c+1, r+1)
-// Flat colour: palette by the sum of the 3 heights, lit by the face's normal.
+// Lit in the shader by the face's normal.
 // u along the column, v along the row; the quad's block from the block map.
 // Order in the VBO: in chunks of kChunkQuads x kChunkQuads quads (row-major),
 // each chunk contiguous and with its quads row-major, 6 vertices per quad; the
@@ -227,8 +184,6 @@ void chunkBounds(RzContext* ctx, int32_t cx, int32_t cz) {
 
 // Quads c0..c1 x r0..r1 (inclusive) -> staging
 void buildQuads(RzContext* ctx, int32_t c0, int32_t r0, int32_t c1, int32_t r1) {
-    uint32_t palette[kPaletteSize];
-    buildPalette(palette);
     const uint8_t* h = ctx->heights.data();
     const float cs = ctx->cellSize;
     const float hs = ctx->heightScale;
@@ -245,17 +200,14 @@ void buildQuads(RzContext* ctx, int32_t c0, int32_t r0, int32_t c1, int32_t r1) 
             if (ctx->blockClass[v->layer] != ctx->blockClass[layer]) ctx->splitDirty = true;
             for (const auto& tri : kCorners) {
                 Vec3 p[3];
-                int32_t sum = 0;
                 for (int32_t k = 0; k < 3; ++k) {
                     const int32_t gc = c + tri[k].dc, gr = r + tri[k].dr;
                     const int32_t height = h[gr * kGridSize + gc];
-                    sum += height;
                     p[k] = { float(gc) * cs, float(height) * hs, float(gr) * cs };
                 }
                 const uint32_t normal = packNormal(cross(p[1] - p[0], p[2] - p[0]));
-                const uint32_t color = palette[sum];
                 for (int32_t k = 0; k < 3; ++k) {
-                    *v++ = { p[k].x, p[k].y, p[k].z, color,
+                    *v++ = { p[k].x, p[k].y, p[k].z,
                              uint8_t(tri[k].dc), uint8_t(tri[k].dr), layer, 0, normal };
                 }
             }
@@ -292,9 +244,9 @@ constexpr int32_t kLastQuad = kQuadsPerSide - 1;   // 254
 // bytes) and indices, in the same chunks as the mesh above. Level 0 has the same
 // triangles as that mesh. In the others, quads that are (nearly) in a plane become
 // one: a rectangle grows from each quad, inside its chunk, while every point it
-// covers is at most kDepthTolerance[level] heights from its two triangles; the
-// whole level is drawn that much lower, so it never comes above the real ground
-// (it would shade it). The levels share the vertices: a height that changes moves
+// covers is at most kDepthTolerance[level] heights above its two triangles, and
+// none below them, so the rectangle never comes above the real ground (it would
+// shade it) and a quad that was not merged stays where it is. The levels share the vertices: a height that changes moves
 // them at once, and the rectangles of its chunks are redone a few frames later
 // (refreshTerrainDepth).
 constexpr int32_t kChunkIndexMax = kChunkQuads * kChunkQuads * 6;
@@ -307,18 +259,49 @@ void depthQuad(uint16_t* out, int32_t x0, int32_t z0, int32_t x1, int32_t z1) { 
     out[3] = p2; out[4] = p3; out[5] = p4;
 }
 
-// Every point of the rectangle is within the tolerance of its two triangles
+// The real ground at a point of the grid's plane (x, z in quads): the mesh's triangle there
+float groundAt(const uint8_t* h, float x, float z) {
+    int32_t c = int32_t(x), r = int32_t(z);
+    if (c > kLastQuad) c = kLastQuad;
+    if (r > kLastQuad) r = kLastQuad;
+    const float u = x - float(c), v = z - float(r);
+    const float h00 = float(h[r * kGridSize + c]), h10 = float(h[r * kGridSize + c + 1]);
+    const float h01 = float(h[(r + 1) * kGridSize + c]), h11 = float(h[(r + 1) * kGridSize + c + 1]);
+    return u + v <= 1.0f ? h00 + u * (h10 - h00) + v * (h01 - h00)
+                         : h11 + (1.0f - u) * (h01 - h11) + (1.0f - v) * (h10 - h11);
+}
+
+// The rectangle's two triangles never above the real ground, and at most the tolerance
+// below it. Both are piecewise planes, so it is enough to look at the grid's points and
+// where the rectangle's diagonal crosses the mesh's edges (columns, rows and diagonals).
+// Not above: a merged rectangle is drawn where it is, no lower, so a quad left alone
+// (a wall, say) casts exactly the shadow of cascade 0.
 bool rectangleFits(const uint8_t* h, int32_t x0, int32_t z0, int32_t x1, int32_t z1, float tolerance) {
+    constexpr float kAbove = 0.001f;
     const float h00 = float(h[z0 * kGridSize + x0]), h10 = float(h[z0 * kGridSize + x1]);
     const float h01 = float(h[z1 * kGridSize + x0]), h11 = float(h[z1 * kGridSize + x1]);
-    const float du = 1.0f / float(x1 - x0), dv = 1.0f / float(z1 - z0);
+    const int32_t w = x1 - x0, d = z1 - z0;
+    const float du = 1.0f / float(w), dv = 1.0f / float(d);
+    auto fits = [&](float below) { return below >= -kAbove && below <= tolerance; };
     for (int32_t z = z0; z <= z1; ++z) {
         for (int32_t x = x0; x <= x1; ++x) {
             const float u = float(x - x0) * du, v = float(z - z0) * dv;
             const float plane = u + v <= 1.0f ? h00 + u * (h10 - h00) + v * (h01 - h00)
                                               : h11 + (1.0f - u) * (h01 - h11) + (1.0f - v) * (h10 - h11);
-            if (fabsf(float(h[z * kGridSize + x]) - plane) > tolerance) return false;
+            if (!fits(float(h[z * kGridSize + x]) - plane)) return false;
         }
+    }
+    // The diagonal, from (x1, z0) (t = 0) to (x0, z1) (t = 1)
+    auto onDiagonal = [&](float t) {
+        const float x = float(x1) - t * float(w), z = float(z0) + t * float(d);
+        return fits(groundAt(h, x, z) - (h10 + t * (h01 - h10)));
+    };
+    for (int32_t k = 1; k < w; ++k) if (!onDiagonal(float(k) * du)) return false;    // columns
+    for (int32_t k = 1; k < d; ++k) if (!onDiagonal(float(k) * dv)) return false;    // rows
+    if (w != d) {                                                                    // the mesh's diagonals, x + z = s
+        const int32_t sa = x1 + z0, sb = x0 + z1;
+        for (int32_t s = (sa < sb ? sa : sb) + 1; s < (sa < sb ? sb : sa); ++s)
+            if (!onDiagonal(float(s - sa) / float(d - w))) return false;
     }
     return true;
 }
@@ -464,11 +447,6 @@ void refreshTerrainDepth(RzContext* ctx) {
 void drawTerrainDepth(const RzContext* ctx, const Mat4& matrix, int32_t level) {
     const Frustum f = frustumOf(matrix);
     const float cs = ctx->cellSize;
-    if (kDepthTolerance[level] > 0.0f) {
-        Mat4 lower = Mat4::identity();
-        lower[1, 3] = -kDepthTolerance[level] * ctx->heightScale;
-        setMatrix(ctx->depthProgram.model, lower);
-    }
     glBindVertexArray(ctx->depthVao[level]);
     int32_t runFirst = 0, runCount = 0;          // chunks one after the other in the indices: a single draw
     for (int32_t cz = 0; cz < kChunksPerSide; ++cz) {
@@ -494,7 +472,6 @@ void drawTerrainDepth(const RzContext* ctx, const Mat4& matrix, int32_t level) {
     if (runCount > 0)
         glDrawElements(GL_TRIANGLES, runCount, GL_UNSIGNED_SHORT,
                        reinterpret_cast<void*>(size_t(runFirst) * sizeof(uint16_t)));
-    if (kDepthTolerance[level] > 0.0f) setMatrix(ctx->depthProgram.model, Mat4::identity());
 }
 
 // The whole mesh + border; the whole terrain's shadow map redone.

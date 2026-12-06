@@ -22,13 +22,13 @@ constexpr int32_t kGridSize      = 256;                         // vertices per 
 constexpr int32_t kQuadsPerSide  = kGridSize - 1;               // 255
 constexpr int32_t kVertexCount   = kGridSize * kGridSize;       // 65,536
 constexpr int32_t kTriangleCount = kQuadsPerSide * kQuadsPerSide * 2; // 130,050
-constexpr int32_t kPaletteSize   = 766;                         // sum of 3 heights: 0..765
 // Terrain chunks (culling): kChunkQuads x kChunkQuads quads, contiguous in the VBO
 constexpr int32_t kChunkQuads    = 16;
 constexpr int32_t kChunksPerSide = (kQuadsPerSide + kChunkQuads - 1) / kChunkQuads;   // 16 (the last one with 15)
 constexpr int32_t kChunkCount    = kChunksPerSide * kChunksPerSide;
 // The terrain in the shadow maps (rz_terrain.cpp, drawTerrainDepth): its own mesh, positions
-// only and indexed, in levels of detail: quads up to kDepthTolerance heights from a plane merged
+// only and indexed, in levels of detail: quads up to kDepthTolerance heights above a plane (never
+// below it) merged
 constexpr int32_t kDepthLevels      = 3;
 constexpr float   kDepthTolerance[kDepthLevels] = { 0.0f, 1.0f, 2.0f };   // 0: every quad, as it is
 // Cascade 0 has every quad on purpose: the terrain deforms under the cars (the ice
@@ -164,8 +164,11 @@ constexpr int32_t  kGlassTexelTone0  = 6;   // a matter of taste (black darkened
 
 // Sprites (rz_sprites.cpp): smoke/debris/water, quads facing the camera
 constexpr int32_t kMaxSprites          = 256;    // the maximum checked in the legacy
-constexpr int32_t kSpriteFrames        = 8;      // noise variations (array texture)
-constexpr int32_t kSpriteFrameTicks    = 4;      // frames of 60 Hz per picture
+constexpr int32_t kMaxMarkerSprites    = 256;    // rzSetMarkerSprites (the page's checkpoints)
+constexpr int32_t kSpriteFrames        = 8;      // debris: noise variations (array texture)
+constexpr int32_t kSpriteFrameTicks    = 4;      // debris: frames of 60 Hz per picture
+constexpr int32_t kSmokeFrames         = 8;      // smoke: pictures of a loop, after the debris' in the array
+constexpr int32_t kSmokeFrameTicks     = 8;      // smoke: frames of 60 Hz per picture (a loop: ~1 s)
 constexpr int32_t kSpriteNoiseSize     = 64;     // side of the noise texture
 constexpr int32_t kSpriteClicks        = 2;      // "spray clicks" per picture
 constexpr int32_t kSpriteDotsPerClick  = 260;    // dots per click
@@ -174,7 +177,6 @@ constexpr float   kSpriteClickJitter   = 0.10f;  // shift of the click's centre
 // Debris: alpha inside the circle by the clicks that hit the pixel (0, 1, 2+);
 // outside the circle, 0 (tuned by eye)
 constexpr uint8_t kSpriteAlphaByHits[3] = { 40, 200, 255 };
-constexpr float   kSmokeNoiseSpeed     = 0.4f;   // smoke: the noise's advance per second (60 frames)
 
 // Shadows: cascades of the directional light (details in rz_shadow.cpp), by
 // distance to the eye: 0 from 0 to kCascadeSplit0 tiles, 1 up to
@@ -312,15 +314,22 @@ constexpr uint32_t kCornerTextured = 0, kCornerHole = 128, kCornerSolid = 255;
 constexpr int16_t  kPolygonShaded = -2;
 
 // A terrain vertex: one per triangle corner (unindexed mesh, because the
-// flat colour and the block belong to the triangle/quad, not to the grid point).
+// face's normal and the block belong to the triangle/quad, not to the grid point).
 struct TerrainVertex {
     float    x, y, z;
-    uint32_t color;            // the triangle's flat colour (no light), 0x00RRGGBB
     uint8_t  u, v, layer;      // the quad's corner (0/1) and the atlas block
     uint8_t  pad;
     uint32_t normal;           // the face's normal (packNormal); the light is done in the shader
 };
-static_assert(sizeof(TerrainVertex) == 24);
+static_assert(sizeof(TerrainVertex) == 20);
+
+// A tyre vertex (rz_wheels.cpp): position and the vertex's normal (smooth); the
+// colour, a single one, is the shader's (wheel.frag)
+struct WheelVertex {
+    float    x, y, z;
+    uint32_t normal;           // packNormal
+};
+static_assert(sizeof(WheelVertex) == 16);
 
 // A glass vertex (rz_glass.cpp): position, the polygon's outward normal, grey
 struct GlassVertex {
@@ -334,7 +343,6 @@ static_assert(sizeof(GlassVertex) == 28);
 constexpr int32_t  kWheelSegments      = 12;        // sides of the ring
 constexpr int32_t  kWheelShoulderSteps = 2;         // steps that round each shoulder of the tyre
 constexpr float    kWheelWidth    = 0.4f;           // width = 0.4 x diameter (12:30)
-constexpr uint32_t kWheelColor    = 0x001C1C1Cu;    // nearly black (so the light still shows)
 // Shell of fixed colour: shoulder (x2, with steps) + tread (x1) + the wall of
 // the rim's recess (x2). Each band = kWheelSegments quads (2 triangles).
 constexpr int32_t  kWheelSkinBands = 2 * kWheelShoulderSteps + 3;
@@ -390,7 +398,7 @@ struct Object {
     float     wheelSteer = 0.0f;        // front ones; radians, positive = left
     float     wheelRoll[4] = {};        // each wheel's accumulated turn; radians
     float     wheelSpeed[4] = {};       // each wheel's speed (tiles/frame); turns the wheels
-    std::vector<TerrainVertex> wheelStaging;    // the flat part: tyre (+ faces with no texture)
+    std::vector<WheelVertex> wheelStaging;      // the flat part: tyre (+ faces with no texture)
     GLuint    wheelVao = 0, wheelVbo = 0;
     int32_t   wheelFlatVerts = 0;       // vertices in use in the flat VBO
     bool      wheelsDirty = false;      // local mesh to be redone (new wheels/faces)
@@ -479,22 +487,23 @@ struct WallProgram {
 
 struct SpriteProgram {
     GLuint program = 0;
-    GLint  viewProj = -1, right = -1, up = -1, noise = -1, time = -1;
+    GLint  viewProj = -1, right = -1, up = -1, noise = -1;
     FogUniforms fog;
 };
 
-// A sprite in the world (rz_sprites.cpp), converted in rzSetSprites
+// A sprite in the world (rz_sprites.cpp), converted in rzSetSprites / rzSetMarkerSprites
 struct Sprite {
     Vec3     center;
     float    radius;       // world
-    float    opacity;      // smoke: multiplier of the noise
-    uint32_t color;        // debris: 0x00RRGGBB (the light is the shader's)
+    float    opacity;      // alpha multiplier
+    uint32_t color;        // 0x00RRGGBB (debris: the light is the shader's; the game's smoke: white)
+    uint32_t phase;        // its position in its list: where its pictures start
     uint8_t  type;         // RZ_SPRITE_*
 };
-struct SpriteKey { float depth; int32_t index; };    // back to front sorting
+struct SpriteKey { float depth; const Sprite* sprite; };    // back to front sorting
 struct SpriteInstance {    // 28 bytes; one per sprite (the shader opens the quad)
     float    x, y, z, radius;
-    float    opacity;         // smoke
+    float    opacity;         // alpha multiplier
     int8_t   frame, type;
     uint8_t  pad[2];
     uint32_t color;           // B, G, R, 0 in bytes
@@ -540,9 +549,11 @@ struct RzContext {
     rz::GlassProgram   glassProgram;
     rz::SpriteProgram  spriteProgram;
 
-    // Sprites (rz_sprites.cpp): the array of the last rzSetSprites; vectors
-    // reserved at creation (kMaxSprites), with no allocation afterwards
+    // Sprites (rz_sprites.cpp): the array of the last rzSetSprites, and of the
+    // last rzSetMarkerSprites; vectors reserved at creation (kMaxSprites,
+    // kMaxMarkerSprites), with no allocation afterwards
     std::vector<rz::Sprite>       sprites;
+    std::vector<rz::Sprite>       markerSprites;
     std::vector<rz::SpriteKey>    spriteOrder;
     std::vector<rz::SpriteInstance> spriteStaging;
     uint32_t   spritePalette[256] = {};              // 0x00RRGGBB, no light (atlas or grey)
@@ -730,7 +741,6 @@ struct RzContext {
 namespace rz {
 
 // rz_terrain.cpp
-void buildPalette(uint32_t* palette);
 void updateTerrainBounds(RzContext* ctx);
 bool buildTerrainMesh(RzContext* ctx);      // the whole mesh + border + shadow (loading)
 bool rebuildTerrainTiles(RzContext* ctx);   // blocks only (rzSetTileMap)
@@ -751,9 +761,11 @@ Vec3 lightDirection();
 // in 10 signed bits). It need not come normalised; the null one (degenerate
 // triangle) becomes "down", which stays in the shade.
 uint32_t packNormal(Vec3 n);
-// TerrainVertex's layout in the bound VAO (terrain, continuation and wheels):
-// 0 position, 1 colour, 2 (u, v, block, -), 3 normal
+// TerrainVertex's layout in the bound VAO (terrain and continuation):
+// 0 position, 2 (u, v, block, -), 3 normal
 void setTerrainVertexLayout();
+// WheelVertex's layout in the bound VAO (the tyres): 0 position, 3 normal
+void setWheelVertexLayout();
 // GpuVertex's layout in the bound VAO (objects and the wheels' faces):
 // 0 position, 1 normal, 2 (u, v)
 void setObjectVertexLayout();
@@ -839,6 +851,8 @@ inline int32_t recordError(RzContext* ctx, const char* function, int32_t err) {
 GLuint linkProgram(const char* vertexName, const char* fragmentName);
 bool   createTerrainHolesProgram(RzContext* ctx);   // the terrain's variant with discard (rz_render.cpp)
 bool   createFallbackAtlas(RzContext* ctx);          // rz_texture.cpp
+// The smoke's pictures (rz_texture.cpp): `frames` squares of side² bytes, a loop
+void   buildSmokeFrames(uint8_t* out, int32_t side, int32_t frames);
 
 // rz_render.cpp: fog (program already in use)
 void initFogUniforms(GLuint program, FogUniforms& u);

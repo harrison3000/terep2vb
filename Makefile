@@ -133,25 +133,27 @@ build/wasm/terep2-headless: build/wasm/terep2-headless.wasm tools/wasi_run.mjs
 # host_web/web_main.cpp as its host.  Serve the folder (python3 -m http.server -d web) and open it.
 # The OpenGL renderer there: host_web/gl_renderer.cpp and host_web/rz, the web's own copy of the
 # renderizeitor (WebGL 2, its calls imports of the module done by web/webgl.js).
+# The sound: web/opl.wasm, Nuked-OPL3 alone (host_web/opl_worklet.c), freestanding (no libc, no
+# imports), run by the AudioWorklet (web/opl_player.js) on the AdLib writes the game's module queues.
 WASM_CC      ?= clang
 RZ_WEB_OBJ   := $(patsubst host_web/rz/%.cpp,build/wasm/rz/%.o,$(wildcard host_web/rz/*.cpp))
 RZ_WEB_FLAGS := --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 -std=c++23 -fno-exceptions -fno-rtti \
                 -Wall -Wextra
 WEB_OBJ      := $(patsubst build/%,build/wasm/%,$(GAME_OBJ)) build/wasm/web/web_main.o \
-                build/wasm/web/gl_renderer.o build/wasm/opl3.o $(RZ_WEB_OBJ)
+                build/wasm/web/gl_renderer.o $(RZ_WEB_OBJ)
 build/wasm/web/gl_renderer.o: WEB_WARN := -Wno-vla-cxx-extension -Wno-missing-braces
-build/wasm/web/%.o: host_web/%.cpp | $(OPL3)/opl3.h
+build/wasm/web/%.o: host_web/%.cpp
 	@mkdir -p $(@D)
-	$(WASM_CXX) $(WASM_FLAGS) $(WEB_WARN) -I$(OPL3) $(DEPFLAGS) -c -o $@ $<
+	$(WASM_CXX) $(WASM_FLAGS) $(WEB_WARN) $(DEPFLAGS) -c -o $@ $<
 build/wasm/rz/%.o: host_web/rz/%.cpp
 	@mkdir -p $(@D)
 	$(WASM_CXX) $(RZ_WEB_FLAGS) $(DEPFLAGS) -c -o $@ $<
-build/wasm/opl3.o: $(OPL3)/opl3.c | $(OPL3)/opl3.h
-	@mkdir -p $(@D)
-	$(WASM_CC) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 -DOPL_WF_TABLE_RUNTIME=1 $(DEPFLAGS) -c -o $@ $<
 web/terep2.wasm: $(WEB_OBJ)
 	$(WASM_CXX) $(WASM_FLAGS) -mexec-model=reactor -Wl,--strip-debug -o $@ $^
-web: web/terep2.wasm
+web/opl.wasm: host_web/opl_worklet.c $(OPL3)/opl3.c | $(OPL3)/opl3.h
+	$(WASM_CC) --target=wasm32-wasip1 --sysroot=$(WASI_SYSROOT) -O2 -DOPL_WF_TABLE_RUNTIME=1 -mbulk-memory \
+		-nostdlib -Wl,--no-entry -Wl,--strip-all -I$(OPL3) -o $@ host_web/opl_worklet.c $(OPL3)/opl3.c
+web: web/terep2.wasm web/opl.wasm
 
 wasm-test: build/wasm/terep2-headless
 	sh tests/run_tests.sh build/wasm/terep2-headless
@@ -159,7 +161,7 @@ wasm-test: build/wasm/terep2-headless
 clean:
 	rm -f terep2vb terep2-headless
 	rm -rf build/game build/host build/test build/sdl build/opl3.o build/opl3.d build/cov build/wasm
-	rm -f web/terep2.wasm
+	rm -f web/terep2.wasm web/opl.wasm
 
 -include $(wildcard build/*/*.d build/*.d build/cov/*/*.d build/wasm/*/*.d)
 

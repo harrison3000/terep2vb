@@ -128,7 +128,8 @@ function hitGround(heights, eye, dir, reach = 200) {
 //   and a white rim at the edge;
 //   in a race, a cylinder over the next checkpoints (and a lower one over
 //   those after them): translucent, fading upwards, stripes going up, and
-//   puffs of vapour around its foot, as from dry ice: from a little up, sinking and spreading out;
+//   puffs of vapour around its foot, as from dry ice: from a little up, sinking and spreading out
+//   (the module's, the renderer's smoke sprites, sorted with the cars' smoke: see rings);
 //   and floating in the next ones an arrow standing on its edge (turned 90
 //   degrees around where it points), pointing to the ones after, or,
 //   before a fork, a question mark facing the camera; on the last of the
@@ -138,17 +139,16 @@ function hitGround(heights, eye, dir, reach = 200) {
 // The discs are also projected from above on the cars, by the renderer
 // (rzSetObjectDecals): a car in a checkpoint has its drawing on it.
 
-const KIND_DISC = 0, KIND_CYLINDER = 1, KIND_ARROW = 2, KIND_QUESTION = 3, KIND_SMOKE = 4, KIND_FLAG = 5,
-      KIND_FIRE = 6, KINDS = 7;
+const KIND_DISC = 0, KIND_CYLINDER = 1, KIND_ARROW = 2, KIND_QUESTION = 3, KIND_FLAG = 4, KIND_FIRE = 5,
+      KINDS = 6;
 const FLOATS = 6;                   // a vertex: aPosition, aLocal, aSeed
 const SINK = 0.3;                   // tiles a cylinder goes into the ground (no gap on a slope)
-const NOISE_SIZE = 64;              // the noise texture's side (smoke, fire)
-const SMOKE_NEAR = [1.0, 3.0];      // tiles from the camera: no puff nearer than the first, whole from the second
-                                    // (a puff in front of the camera covers the whole screen, for a haze)
+const NOISE_SIZE = 64;              // the noise texture's side (fire)
 
 // A program per kind, from the same texts (KIND is #defined before them): each
 // has only its own code, no choosing per pixel.  The fog is worked out per
-// vertex (it changes slowly), as what is the same in a whole puff of smoke.
+// vertex (it changes slowly).  The smoke at a cylinder's foot is not here:
+// it is the renderer's smoke sprites (puffs).
 const shaderHead = (kind) => `#version 300 es
 #define KIND ${kind}
 `;
@@ -158,25 +158,19 @@ layout(location = 0) in vec3 aPosition;     // world: (x, height, y); billboards
 layout(location = 1) in vec2 aLocal;        // disc: tiles from the centre; cylinder: around (0..1);
                                             // arrow: light, tiles along it; billboards: the
                                             // corner (-1..1); fire: around (0..1), tiles out of the ring
-layout(location = 2) in float aSeed;        // smoke: the puff's (0..1); arrow: tiles across (up); cylinder: 1 at the top
+layout(location = 2) in float aSeed;        // arrow: tiles across (up); cylinder: 1 at the top
 uniform mat4 uViewProj;
 uniform vec3  uShift;                       // tiles (the arrow's and the question mark's bobbing)
 uniform float uSize;                        // the question mark's and the flag's half size, tiles
-uniform vec3  uCenter;                      // smoke: the checkpoint's centre (world)
 uniform float uHeight;                      // cylinder: tiles over the ground
 uniform float uTime;
 uniform vec3  uRight, uUp;                  // the camera's (billboards)
-uniform vec3  uEye;                         // the camera (smoke: it fades next to it)
 uniform int   uFogOn;
 uniform float uFogStart, uFogEnd;
 uniform vec3  uFogOrigin;
 out vec2 vLocal;
-out float vFade;                            // smoke: the puff's life (0..1); arrow: aSeed
+out float vFade;                            // arrow: aSeed
 out float vFog;                             // 0 clear, 1 only fog
-#if KIND == 4
-out float vAcross;                          // the noise is not the same from a puff to another
-out float vPuff;                            // the whole puff's alpha
-#endif
 void main() {
     vLocal = aLocal;
     vFade = aSeed;
@@ -187,26 +181,8 @@ void main() {
     vLocal.y = h;                           // tiles over the ground
 #elif KIND == 2
     world += uShift;
-#elif KIND == 3 || KIND == 5
+#elif KIND == 3 || KIND == 4
     world += uShift + (uRight * aLocal.x + uUp * aLocal.y) * uSize;
-#elif KIND == 4                             // dry ice vapour: from a little up, sinks, spreads out
-    float t = fract(uTime * 0.3 + aSeed);
-    vec2 out2 = world.xz - uCenter.xz;              // outwards from the checkpoint's centre
-    out2 = length(out2) > 1e-4 ? normalize(out2) : vec2(1.0, 0.0);
-    float fall = smoothstep(0.0, 0.45, t);          // down to the ground in the first half...
-    float h = mix(1.2, 0.12, fall);
-    float r = 0.15 * t + 1.4 * smoothstep(0.25, 1.0, t);   // ...then away along it
-    float size = 0.3 + 0.8 * t;
-    world += vec3(out2.x * r + sin(aSeed * 40.0 + uTime) * 0.08, h, out2.y * r + cos(aSeed * 57.0 + uTime) * 0.08);
-    vPuff = sin(3.14159 * t) * 0.55
-          * smoothstep(${SMOKE_NEAR[0].toFixed(2)}, ${SMOKE_NEAR[1].toFixed(2)}, distance(world, uEye));
-    if (vPuff < 0.004) {                    // not to be seen: no pixels (all its corners go out of the screen)
-        gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-        return;
-    }
-    world += (uRight * aLocal.x + uUp * aLocal.y) * size;
-    vFade = t;
-    vAcross = world.x * 7.0;
 #endif
     vFog = uFogOn != 0 ? smoothstep(uFogStart, uFogEnd, length(world - uFogOrigin)) : 0.0;
     gl_Position = uViewProj * vec4(world, 1.0);
@@ -227,11 +203,7 @@ uniform sampler2D uQuestion;                // the question mark: white, outline
 uniform sampler2D uNoise;                   // random values, a texel a cell
 uniform vec3  uFogColor;
 out vec4 fragColor;
-#if KIND == 4
-in float vAcross;
-in float vPuff;
-#endif
-#if KIND == 4 || KIND == 6
+#if KIND == 5
 // Value noise (0..1): the texture's cells, smoothed between them (its linear filter
 // on a cubic step: one read instead of four hashes)
 float noise(vec2 p) {
@@ -271,7 +243,7 @@ void main() {
     vec4 t = texture(uQuestion, vLocal * vec2(0.5, -0.5) + 0.5);
     color = mix(uColor, vec3(1.0), t.r);     // the canvas's white glyph, its outline the colour
     alpha = t.a * 0.95;
-#elif KIND == 5                             // a pole on the left, the cloth waving from it
+#elif KIND == 4                             // a pole on the left, the cloth waving from it
     vec2 p = vLocal;
     float pole = step(-0.95, p.x) * step(p.x, -0.85);
     float u = (p.x + 0.85) / 1.8;                      // 0..1 along the cloth
@@ -282,7 +254,7 @@ void main() {
     float white = mod(floor(u * 6.0) + floor(v * 4.0), 2.0);
     color = pole > 0.5 ? vec3(0.75) : vec3(0.08 + 0.87 * white) * (0.8 + 0.2 * cos(phase));
     alpha = 1.0;
-#elif KIND == 6                             // the ring burning, flames going out of it
+#elif KIND == 5                             // the ring burning, flames going out of it
     float off = vLocal.y;
     float a = vLocal.x * 64.0;                         // around: 64 noise cells
     float n = 0.6 * noise(vec2(a, off * 3.0 - uTime * 4.0)) + 0.4 * noise(vec2(a * 2.3, off * 6.0 - uTime * 7.0));
@@ -294,16 +266,11 @@ void main() {
                        : mix(vec3(1.0, 0.45, 0.05), vec3(1.0, 0.95, 0.6), min(heat * 2.0 - 1.0, 1.0));
     color = mix(color, uColor, 0.15);
     alpha = clamp(heat * 1.3, 0.0, 1.0);
-#else                                       // a puff of smoke
-    float r = length(vLocal);
-    float n = noise(vLocal * 2.5 + vec2(vFade * 3.0, vAcross));
-    color = mix(vec3(0.88, 0.92, 1.0), uColor, 0.1);    // a cold white
-    alpha = (1.0 - smoothstep(0.2, 1.0, r)) * (0.4 + 0.6 * n) * vPuff;
 #endif
     fragColor = vec4(mix(color, uFogColor, vFog), alpha * uAlpha * (1.0 - vFog));
 }`;
 
-const UNIFORMS = ['uViewProj', 'uShift', 'uSize', 'uCenter', 'uRight', 'uUp', 'uEye', 'uRadius', 'uHeight', 'uTime',
+const UNIFORMS = ['uViewProj', 'uShift', 'uSize', 'uRight', 'uUp', 'uRadius', 'uHeight', 'uTime',
                   'uColor', 'uAlpha', 'uQuestion', 'uNoise', 'uFogOn', 'uFogStart', 'uFogEnd', 'uFogOrigin', 'uFogColor'];
 
 const COLORS = {
@@ -336,13 +303,6 @@ const SMOKE = {
     low:    { spacing: 0.8, alpha: 1.45 },
 };
 let smoke = SMOKE.high;
-
-// The corners of a puff of smoke: an octagon around its circle (a square
-// would have a fifth more pixels, all of them clear)
-const PUFF = Array.from({ length: 8 }, (_, k) => {
-    const a = (k + 0.5) * Math.PI / 4, r = 1 / Math.cos(Math.PI / 8);
-    return [Math.cos(a) * r, Math.sin(a) * r];
-});
 
 // Around a circle, SEGMENTS steps (the last on the first)
 const AROUND = Array.from({ length: SEGMENTS + 1 }, (_, seg) => {
@@ -432,8 +392,8 @@ function markerPrograms(gl) {
     return { programs, question: questionTexture(gl), noise: noiseTexture(gl), frame: 0 };
 }
 
-// Shapes, each with its own vertices in one buffer: discs, cylinders and
-// smoke ({ kind, x, y, d, height }), arrows ({ kind, x, y, to: [x, y] }),
+// Shapes, each with its own vertices in one buffer: discs and cylinders
+// ({ kind, x, y, d, height }), arrows ({ kind, x, y, to: [x, y] }),
 // question marks and flags ({ kind, x, y }), rings of fire ({ kind, x, y,
 // z, angle, d }); arrows, question marks and flags at h over the ground
 // (FLOAT_HEIGHT without it).
@@ -567,7 +527,7 @@ class Markers {
                 this.reserve(6);
                 this.put(s.x, h, s.y, -1, -1, 0); this.put(s.x, h, s.y, 1, -1, 0); this.put(s.x, h, s.y, 1, 1, 0);
                 this.put(s.x, h, s.y, -1, -1, 0); this.put(s.x, h, s.y, 1, 1, 0); this.put(s.x, h, s.y, -1, 1, 0);
-            } else if (s.kind === KIND_FIRE) {       // a band around the ring, upright, across the way through it
+            } else {                                // fire: a band around the ring, upright, across the way through it
                 const r = s.d / 2, rad = s.angle * Math.PI / 180, h = groundHeight(heights, s.x, s.y) + s.z;
                 const sx = -Math.sin(rad), sy = Math.cos(rad);   // the ring's sideways, on the map
                 const at = (seg, off) => {
@@ -578,18 +538,6 @@ class Markers {
                 for (let seg = 0; seg < SEGMENTS; seg++) {
                     at(seg, -FIRE_IN); at(seg + 1, -FIRE_IN); at(seg + 1, FIRE_OUT);
                     at(seg, -FIRE_IN); at(seg + 1, FIRE_OUT); at(seg, FIRE_OUT);
-                }
-            } else {                                // smoke: puffs around the foot, each its own time
-                const r = s.d / 2, puffs = Math.max(6, Math.round(2 * Math.PI * r / smoke.spacing));
-                this.reserve(puffs * (PUFF.length - 2) * 3);
-                for (let i = 0; i < puffs; i++) {
-                    const a = (i + 0.5) / puffs * 2 * Math.PI, x = s.x + Math.cos(a) * r, y = s.y + Math.sin(a) * r;
-                    const h = groundHeight(heights, x, y), seed = (i * 0.618034) % 1;
-                    for (let k = 1; k < PUFF.length - 1; k++) {     // a fan from its first corner
-                        this.put(x, h, y, PUFF[0][0], PUFF[0][1], seed);
-                        this.put(x, h, y, PUFF[k][0], PUFF[k][1], seed);
-                        this.put(x, h, y, PUFF[k + 1][0], PUFF[k + 1][1], seed);
-                    }
                 }
             }
             s.count = this.n / FLOATS - s.first;
@@ -643,18 +591,16 @@ class Markers {
                     gl.uniform3f(u.uFogColor, view[28], view[29], view[30]);
                     if (kind !== KIND_DISC && kind !== KIND_QUESTION)
                         gl.uniform1f(u.uTime, time);
-                    if (kind === KIND_QUESTION || kind === KIND_FLAG || kind === KIND_SMOKE) {
+                    if (kind === KIND_QUESTION || kind === KIND_FLAG) {
                         gl.uniform3f(u.uRight, rx, 0, rz);
                         gl.uniform3f(u.uUp, ux, uy, uz);
                     }
-                    if (kind === KIND_SMOKE)
-                        gl.uniform3f(u.uEye, view[16], view[17], view[18]);
                     if (kind === KIND_QUESTION)
                         gl.uniform1f(u.uSize, QUESTION_SIZE);
                     else if (kind === KIND_FLAG)
                         gl.uniform1f(u.uSize, FLAG_SIZE);
                 }
-                if (!textures && (kind === KIND_QUESTION || kind === KIND_SMOKE || kind === KIND_FIRE)) {
+                if (!textures && (kind === KIND_QUESTION || kind === KIND_FIRE)) {
                     gl.activeTexture(gl.TEXTURE0 + QUESTION_TEXTURE_UNIT);
                     gl.bindTexture(gl.TEXTURE_2D, shared.question);
                     gl.activeTexture(gl.TEXTURE0 + NOISE_TEXTURE_UNIT);
@@ -678,8 +624,6 @@ class Markers {
                 gl.uniform3f(u.uShift, s.along[0] * bob, 0, s.along[2] * bob);
             else if (kind === KIND_QUESTION)
                 gl.uniform3f(u.uShift, 0, bob, 0);
-            else if (kind === KIND_SMOKE)
-                gl.uniform3f(u.uCenter, s.x, 0, s.y);
             gl.uniform3f(u.uColor, style.color[0], style.color[1], style.color[2]);
             gl.uniform1f(u.uAlpha, style.alpha);
             gl.drawArrays(gl.TRIANGLES, s.first, s.count);
@@ -743,6 +687,7 @@ export function startCheckpoints(module, canvas, name, text, quality = 'high') {
     glCanvas = canvas;
     smoke = SMOKE[quality] ?? SMOKE.high;
     decalsSentCount = -1;
+    rings.n = rings.sent = 0;           // a new renderer: none
     mapName = name || 'checkpoints';
     data = parseCheckpoints(text ?? EMPTY);
     if (data.errors.length)
@@ -872,6 +817,39 @@ const floatHeight = (p) => (p.fire ? p.z + p.d / 2 + FIRE_OUT + 1 : FLOAT_HEIGHT
 // The shape of a ring of fire
 const fireShape = (p) => ({ kind: KIND_FIRE, x: p.x, y: p.y, z: p.z, angle: p.angle, d: p.d });
 
+// The vapour at the cylinders' foot: puffs, each its own time, around the
+// circle of the checkpoint, that rise a little out of it, sink to the ground
+// and spread out from it.  Made and animated by the module (gl_smoke_rings:
+// the renderer's smoke sprites, sorted with the cars' smoke): here only the
+// circles, sent when they change.  All of them a cold white, a little of the
+// checkpoints' red.
+const PUFF_COLOR = [0.88, 0.92, 1.0].map((c, i) => c * 0.9 + COLORS.normal[i] * 0.1);
+const PUFF_RGB = Math.round(PUFF_COLOR[0] * 255) << 16 | Math.round(PUFF_COLOR[1] * 255) << 8
+               | Math.round(PUFF_COLOR[2] * 255);
+const MAX_RINGS = 16;
+const rings = {
+    n: 0,
+    data: new Float32Array(MAX_RINGS * 4),  // each: x, y, diameter, alpha
+    memory: 0,                              // MAX_RINGS of them in the module's memory
+    sent: 0,                                // how many the module has
+    // the circle of the checkpoint p (alpha: its puffs')
+    add(p, alpha) {
+        if (this.n >= MAX_RINGS)
+            return;
+        this.data.set([p.x, p.y, p.d, alpha], this.n++ * 4);
+    },
+    // to the module, and cleared here
+    send() {
+        if (this.n || this.sent) {
+            this.memory ||= wasm.web_alloc(MAX_RINGS * 16);
+            floats().set(this.data.subarray(0, this.n * 4), this.memory >> 2);
+            wasm.web_smoke_rings(this.memory, this.n, smoke.spacing, PUFF_RGB);
+        }
+        this.sent = this.n;
+        this.n = 0;
+    },
+};
+
 // The shapes of the race, and their styles: the next checkpoints, a disc
 // and a tall cylinder with smoke at its foot (or their ring of fire) and,
 // floating in it (over the ring), an arrow to the nearest of the ones
@@ -893,7 +871,7 @@ function raceShapes() {
             }
             add({ kind: KIND_DISC, x: p.x, y: p.y, d: p.d }, p, alpha);
             add({ kind: KIND_CYLINDER, x: p.x, y: p.y, d: p.d, height }, p, alpha);
-            add({ kind: KIND_SMOKE, x: p.x, y: p.y, d: p.d }, p, alpha * smoke.alpha);
+            rings.add(p, alpha * smoke.alpha);
         }
     for (const [list, step, alpha] of [[next, race.step, 1], [after, race.step + 1, AFTER_ALPHA]])
         if (step === race.total - 1)                // the race's last
@@ -1038,6 +1016,7 @@ function floats() {
         memoryFloats = new Float32Array(wasm.memory.buffer);
     return memoryFloats;
 }
+
 // The renderer's camera of the last frame (rzGetView's floats), or null before one
 function lastView() {
     const p = wasm.web_view();
@@ -1105,6 +1084,7 @@ export function checkpointsAfterFrame() {
     if (!ed.on) {
         if (dirty) {
             const { shapes, styles } = race.on ? raceShapes() : { shapes: [], styles: [] };
+            rings.send();                       // raceShapes' (none without a race)
             markers.set(shapes, heights);
             shown = { shapes, styles };
             dirty = false;
@@ -1114,6 +1094,7 @@ export function checkpointsAfterFrame() {
         return;
     }
     if (dirty) {                                // the checkpoints: made again only when they change
+        rings.send();                           // no smoke in the editor
         edShapes = data.points.map((p) => (p.fire ? fireShape(p) : { kind: KIND_DISC, x: p.x, y: p.y, d: p.d }));
         edStyles = data.points.map(() => ({ color: COLORS.normal, alpha: 1 }));
         markers.set(edShapes, heights);
