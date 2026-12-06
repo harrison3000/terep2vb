@@ -32,4 +32,8 @@ void gl_set_draw_distance(int tiles);   // where the fog starts: DRAW_DISTANCE_M
 void gl_free_camera(bool on, const float eye[3], const float forward[3]);
 void gl_editor_view(bool on);           // the checkpoint editor's: fog far, no terrain past the map's edge; or back
 void gl_set_decals(const RzDecal *decals, int count);   // checkpoints projected on the cars (rzSetObjectDecals)
+// The checkpoints' vapour: puffs around these circles (tiles; alpha: theirs),
+// every spacing tiles, of the colour rgb (0xRRGGBB); until the next call
+struct SmokeRing { float x, y, d, alpha; };
+void gl_smoke_rings(const SmokeRing *rings, int count, float spacing, unsigned rgb);
 const float *gl_view();                 // the last frame's camera (rzGetView), RZ_VIEW_FLOATS floats

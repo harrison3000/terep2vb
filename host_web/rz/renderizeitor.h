@@ -52,7 +52,8 @@ typedef struct RzSprite {
     float    x, y, z;      /* centre, in tiles as RzVertex (z up) */
     float    size;         /* diameter in tiles */
     float    opacity;      /* multiplies the alpha (>= 0; 1 = normal) */
-    uint8_t  color;        /* index in the game's palette (RZ_SPRITE_DEBRIS only) */
+    uint8_t  color;        /* index in the game's palette (RZ_SPRITE_DEBRIS only;
+                              rzSetMarkerSprites ignores it) */
     uint8_t  type;         /* RZ_SPRITE_* */
     uint8_t  pad[2];
 } RzSprite;
@@ -335,12 +336,23 @@ int32_t rzDestroyObject(RzContext* ctx, int32_t id);
      RZ_SPRITE_SMOKE   a semi-transparent white disc with low frequency
                        noise that changes by itself with time; alpha =
                        noise x opacity (with a soft edge); `color` is ignored.
+   (No lists: the sprites of rzSetMarkerSprites are kept.)
    Translucent, sorted by the renderer; with fog; no shadow.
    Cost: low, does not allocate; made to be called every frame.
    Errors (nothing changes): RZ_ERR_INVALID_ARG (sprites null with count > 0,
    count < 0, size <= 0 or not finite, unknown type, opacity < 0 or not
    finite), RZ_ERR_SIZE (count > 256). */
 int32_t rzSetSprites(RzContext* ctx, const RzSprite* sprites, int32_t count);
+
+/* The host's own sprites (the page's checkpoint markers: their puffs of
+   smoke), a list apart from rzSetSprites' and kept until the next call:
+   neither replaces the other, and both are sorted together when drawing.
+   As rzSetSprites, but `color` is ignored: all of them, debris and smoke,
+   are of the colour rgb (0x00RRGGBB; smoke: unlit, debris: lit).  The
+   smoke's picture runs through its loop offset by the position in this
+   array (keep a puff at the same position, or it jumps).
+   Errors (nothing changes): as rzSetSprites; RZ_ERR_SIZE (count > 256). */
+int32_t rzSetMarkerSprites(RzContext* ctx, const RzSprite* sprites, int32_t count, uint32_t rgb);
 
 
 /* Discs projected from above onto the objects (the host draws the same ones

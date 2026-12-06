@@ -270,6 +270,16 @@ EXPORT("web_decals") void web_decals(const RzDecal *p, int count)
         gl_set_decals(p, count);
 }
 
+// The checkpoints' vapour at their foot: count circles (x, y, diameter,
+// alpha: 4 floats each) at p, puffs every spacing tiles around them, of the
+// colour rgb (0xRRGGBB); made and animated by the renderer (the cars' smoke
+// sprites) until the next call (0 clears).  See gl_smoke_rings.
+EXPORT("web_smoke_rings") void web_smoke_rings(const SmokeRing *p, int count, float spacing, unsigned rgb)
+{
+    if (running && opengl)
+        gl_smoke_rings(p, count, spacing, rgb);
+}
+
 // The OpenGL renderer's camera of the last frame, for the page to draw over
 // it (the checkpoints): RZ_VIEW_FLOATS floats, see rzGetView; null without it.
 EXPORT("web_view") const float *web_view()

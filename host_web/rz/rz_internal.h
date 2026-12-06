@@ -164,6 +164,7 @@ constexpr int32_t  kGlassTexelTone0  = 6;   // a matter of taste (black darkened
 
 // Sprites (rz_sprites.cpp): smoke/debris/water, quads facing the camera
 constexpr int32_t kMaxSprites          = 256;    // the maximum checked in the legacy
+constexpr int32_t kMaxMarkerSprites    = 256;    // rzSetMarkerSprites (the page's checkpoints)
 constexpr int32_t kSpriteFrames        = 8;      // debris: noise variations (array texture)
 constexpr int32_t kSpriteFrameTicks    = 4;      // debris: frames of 60 Hz per picture
 constexpr int32_t kSmokeFrames         = 8;      // smoke: pictures of a loop, after the debris' in the array
@@ -490,15 +491,16 @@ struct SpriteProgram {
     FogUniforms fog;
 };
 
-// A sprite in the world (rz_sprites.cpp), converted in rzSetSprites
+// A sprite in the world (rz_sprites.cpp), converted in rzSetSprites / rzSetMarkerSprites
 struct Sprite {
     Vec3     center;
     float    radius;       // world
-    float    opacity;      // smoke: multiplier of the noise
-    uint32_t color;        // debris: 0x00RRGGBB (the light is the shader's)
+    float    opacity;      // alpha multiplier
+    uint32_t color;        // 0x00RRGGBB (debris: the light is the shader's; the game's smoke: white)
+    uint32_t phase;        // its position in its list: where its pictures start
     uint8_t  type;         // RZ_SPRITE_*
 };
-struct SpriteKey { float depth; int32_t index; };    // back to front sorting
+struct SpriteKey { float depth; const Sprite* sprite; };    // back to front sorting
 struct SpriteInstance {    // 28 bytes; one per sprite (the shader opens the quad)
     float    x, y, z, radius;
     float    opacity;         // alpha multiplier
@@ -547,9 +549,11 @@ struct RzContext {
     rz::GlassProgram   glassProgram;
     rz::SpriteProgram  spriteProgram;
 
-    // Sprites (rz_sprites.cpp): the array of the last rzSetSprites; vectors
-    // reserved at creation (kMaxSprites), with no allocation afterwards
+    // Sprites (rz_sprites.cpp): the array of the last rzSetSprites, and of the
+    // last rzSetMarkerSprites; vectors reserved at creation (kMaxSprites,
+    // kMaxMarkerSprites), with no allocation afterwards
     std::vector<rz::Sprite>       sprites;
+    std::vector<rz::Sprite>       markerSprites;
     std::vector<rz::SpriteKey>    spriteOrder;
     std::vector<rz::SpriteInstance> spriteStaging;
     uint32_t   spritePalette[256] = {};              // 0x00RRGGBB, no light (atlas or grey)

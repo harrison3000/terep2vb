@@ -12,7 +12,7 @@ Served folder: `web/` (only what is served lives there). `make web` puts `terep2
 | `shaders.js` | `shaders['name.vert' / 'name.frag']`: GLSL ES 3.00 texts; `#version` and `#define CASCADES n` are prepended by `webgl.js`. |
 | `anniversary.js` | zip reading (own small reader, inflating with `DecompressionStream('deflate-raw')`), recognising the 30th Anniversary Edition / megapack / single-map zips; `NEEDED`/`WANTED` files, car and texture choices. |
 | `preview.js` | map and car previews on the chooser (own small WebGL 2 code, relief-mapped map in 3D, turning car), PCX decoding through the module (`web_pcx*`). |
-| `checkpoints.js` | (WebGL only, ~1500 lines) checkpoint files (parse/format), the race (laps, timing in physics ticks, HUD), the markers drawn into the GL context after `rzRender` with its depth buffer, the free camera (F6) and the checkpoint editor (pause menu). Talks to the module via `web_free_camera`, `web_editor_view`, `web_decals`, `web_view`, `web_heightmap`, `web_car_*`. |
+| `checkpoints.js` | (WebGL only, ~1500 lines) checkpoint files (parse/format), the race (laps, timing in physics ticks, HUD), the markers drawn into the GL context after `rzRender` with its depth buffer, the free camera (F6) and the checkpoint editor (pause menu). Talks to the module via `web_free_camera`, `web_editor_view`, `web_decals`, `web_smoke_rings` (the circles of the vapour at their foot: the module makes the puffs, renderer smoke sprites), `web_view`, `web_heightmap`, `web_car_*`. |
 | `opl_player.js` | the AudioWorklet: runs `opl.wasm` (Nuked-OPL3, `host_web/opl_worklet.c`; its `WebAssembly.Module` comes in `processorOptions`) on the AdLib writes the page posts (`Uint32Array`: `reg << 8 \| value`, or `0x80000000` = reset), one render quantum at a time, allocating nothing. |
 | `profiler.js` | the debug timing graph, only with `?prof` in the URL (loaded by a dynamic import; without it `profiler` is null and `profPhase` is a no-op). F8 hides/shows it. GPU timer queries + CPU per phase. |
 | `car_editor/` | separate page (see architecture.md). |
@@ -24,7 +24,7 @@ Game: `web_start(scale, fix_ice, hide_banner, gl, quality)`, `web_stop`, `web_ad
 true when a frame was made), `web_step` (one physics tick, photo mode), `web_pause(on)`,
 `web_key(scancode | 0x80 on release)`, `web_ticks`.
 WebGL renderer: `web_canvas_size(w, h)`, `web_draw_distance(tiles)`, `web_free_camera(...)`,
-`web_editor_view(on)`, `web_decals(ptr, n)`, `web_view()`, `web_text_count/x/y/size/rgb/str(i)`.
+`web_editor_view(on)`, `web_decals(ptr, n)`, `web_smoke_rings(ptr, n, spacing, rgb)`, `web_view()`, `web_text_count/x/y/size/rgb/str(i)`.
 Software renderer: `web_picture`, `web_width`, `web_height`, `web_set_scale`.
 Minimap / checkpoints: `web_minimap`, `web_heightmap`, `web_car_count`, `web_car_followed`,
 `web_car_x/y/z/heading`, `web_car_wheel_count/x/y/z`.

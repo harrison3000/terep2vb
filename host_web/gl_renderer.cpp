@@ -56,6 +56,7 @@ static void updateCars();
 static int isLine(uint16_t[], int);
 static void loadCar(int);
 static void updateSprites();
+static void updatePuffs(float frames);
 static void updateCamDists(float frames);
 
 #define F_8_24(_val) ({ \
@@ -334,6 +335,7 @@ void gl_frame(float frames)
     
     updateCars();
     updateSprites();
+    updatePuffs(frames);
     updateCamDists(frames);
     if (fog_changed)
         apply_fog();
@@ -397,6 +399,98 @@ void gl_set_decals(const RzDecal *decals, int count)
     rzSetObjectDecals(ctx, decals, count);
 }
 
+// The vapour at the foot of the page's checkpoints (gl_smoke_rings): puffs,
+// each its own time, around each ring's circle, that rise a little out of it,
+// sink to the ground and spread out from it.  Where they start is worked out
+// when the rings come; each frame, where they are, to the library as smoke
+// sprites of its own (rzSetMarkerSprites), with the frame's time: drawn and
+// sorted with the cars' smoke.  A puff keeps its place in the list (where
+// its picture's loop starts); an invisible one goes with no alpha.
+constexpr int MAX_PUFFS = 256;                      // rzSetMarkerSprites' maximum
+constexpr float PUFF_NEAR0 = 1.0f, PUFF_NEAR1 = 3.0f;   // tiles from the camera: none nearer, whole from the second
+constexpr float HEIGHT_SCALE = 16.0f / 256.0f;      // as rzSetTerrainScale in gl_start
+struct Puff { float x, ground, y, out_x, out_y, seed, alpha; };
+static Puff puffs[MAX_PUFFS];
+static int n_puffs = 0;
+static unsigned puff_rgb = 0xFFFFFF;
+static bool puffs_sent = false;                     // the library has some
+static double puff_time = 0;                        // seconds, by the frames
+
+// The ground's height (tiles) at (x, y), on the library's triangles: each
+// quad split along its (1, 0)-(0, 1) diagonal (as checkpoints.js's groundHeight)
+static float ground_height(float x, float y)
+{
+    const uint8_t *h = heightmap();
+    x = std::clamp(x, 0.0f, 254.9999f);
+    y = std::clamp(y, 0.0f, 254.9999f);
+    const int ix = (int)x, iy = (int)y, i = iy * 256 + ix;
+    const float fx = x - ix, fy = y - iy;
+    const float h00 = h[i], h10 = h[i + 1], h01 = h[i + 256], h11 = h[i + 257];
+    const float v = fx + fy <= 1 ? h00 + (h10 - h00) * fx + (h01 - h00) * fy
+                                 : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fy);
+    return v * HEIGHT_SCALE;
+}
+
+void gl_smoke_rings(const SmokeRing *rings, int count, float spacing, unsigned rgb)
+{
+    n_puffs = 0;
+    puff_rgb = rgb & 0xFFFFFF;
+    if (!(spacing > 0.05f))
+        spacing = 0.05f;
+    for (int k = 0; k < count && n_puffs < MAX_PUFFS; k++) {
+        const SmokeRing &r = rings[k];
+        const float radius = r.d * 0.5f;
+        const int around = std::max(6, (int)std::lround(2 * M_PI * radius / spacing));
+        for (int i = 0; i < around && n_puffs < MAX_PUFFS; i++) {
+            const float a = (i + 0.5f) / around * 2 * (float)M_PI, ox = std::cos(a), oy = std::sin(a);
+            const float x = r.x + ox * radius, y = r.y + oy * radius;
+            puffs[n_puffs++] = { x, ground_height(x, y), y, ox, oy, std::fmod(i * 0.618034f, 1.0f), r.alpha };
+        }
+    }
+}
+
+static float smooth_step(float e0, float e1, float v)
+{
+    const float t = std::clamp((v - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3 - 2 * t);
+}
+
+static void updatePuffs(float frames)
+{
+    puff_time += frames / 60.0;
+    if (!n_puffs) {
+        if (puffs_sent)
+            rzSetMarkerSprites(ctx, nullptr, 0, 0);
+        puffs_sent = false;
+        return;
+    }
+    float view[RZ_VIEW_FLOATS];                     // the last frame's camera: for the fade next to it
+    rzGetView(ctx, view);
+    const float ex = view[16], eh = view[17], ey = view[18];
+    const float time = (float)std::fmod(puff_time, 1000.0);   // float precision; the loop: 10/3 s
+    RzSprite spr[MAX_PUFFS];
+    for (int k = 0; k < n_puffs; k++) {
+        const Puff &p = puffs[k];
+        const float t = std::fmod(time * 0.3f + p.seed, 1.0f);
+        const float h = 1.2f + (0.12f - 1.2f) * smooth_step(0, 0.45f, t);   // down to the ground in the first half...
+        const float r = 0.15f * t + 1.4f * smooth_step(0.25f, 1, t);       // ...then away along it
+        const float x = p.x + p.out_x * r + std::sin(p.seed * 40 + time) * 0.08f;
+        const float y = p.y + p.out_y * r + std::cos(p.seed * 57 + time) * 0.08f;
+        const float z = p.ground + h;
+        const float near = smooth_step(PUFF_NEAR0, PUFF_NEAR1, std::hypot(x - ex, z - eh, y - ey));
+        const float opacity = std::sin((float)M_PI * t) * 0.55f * near * p.alpha;
+        spr[k] = {};
+        spr[k].x = x;
+        spr[k].y = y;
+        spr[k].z = z;
+        spr[k].size = 2 * (0.3f + 0.8f * t);       // diameter
+        spr[k].opacity = opacity < 0.004f ? 0 : opacity;
+        spr[k].type = RZ_SPRITE_SMOKE;
+    }
+    rzSetMarkerSprites(ctx, spr, n_puffs, puff_rgb);
+    puffs_sent = true;
+}
+
 const float *gl_view()
 {
     static float view[RZ_VIEW_FLOATS];
@@ -407,6 +501,8 @@ const float *gl_view()
 void gl_stop()
 {
     rzDestroy(ctx);
+    n_puffs = 0;
+    puffs_sent = false;
     for(int i = 0; i < 5; i++){
         carros[i].id = -1;
     }

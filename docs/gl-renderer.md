@@ -8,7 +8,7 @@ A web-only copy of renderizeitor (github.com/harrison3000/renderizeitor), compil
 - **`gl_renderer.cpp`** (game side, gnu++17, "gambiarras" welcome): creates the context
   (`gl_start`: quality, map layers, cars), and every frame (`gl_frame`) moves the game's state
   into the renderer: `updateCars` (car vertices -> `rzSetObjectVertices`, wheels),
-  `updateSprites` (particles -> `rzSetSprites`), camera mode and filters (`CamFilter`, FOV by
+  `updateSprites` (particles -> `rzSetSprites`), `updatePuffs` (checkpoint vapour -> `rzSetMarkerSprites`), camera mode and filters (`CamFilter`, FOV by
   speed), fog. `loadCar` turns a `Car`'s model into renderer objects (polygons, textured,
   glass, wheels). Keys of the GL mode in `game_keys`.
 - **`rz/`** (the renderer): public C API in `renderizeitor.h` (`rzCreate`, `rzRender`,
@@ -44,7 +44,11 @@ A web-only copy of renderizeitor (github.com/harrison3000/renderizeitor), compil
 | cars | `drawObjects`, `drawWheels`, `drawWheelFaces` |
 | effects | `drawSky`, `drawGlass`, `drawTexturedGlass`, `drawSprites`, `drawWall` |
 
-Then, on the page: `checkpointsAfterFrame` draws markers in the same context.
+Then, on the page: `checkpointsAfterFrame` draws markers in the same context. The vapour at the
+checkpoints' foot is not drawn there: the page sends only their circles, when they change
+(`web_smoke_rings`); `gl_renderer.cpp` (`gl_smoke_rings`, `updatePuffs`) works out the puffs each
+frame before `rzRender` and gives them to the library with `rzSetMarkerSprites` (a second sprite
+list, one colour for all of them), and `drawSprites` sorts and draws them with the game's sprites.
 
 ## Shaders (`web/shaders.js`)
 
@@ -84,4 +88,4 @@ shown.
 - Draw distance (fog end = 1.5x start) limits terrain chunks, objects and shadow reach.
 - Shadow quality: `gl_start` table; cascade sizes/splits in `rz_internal.h` / `rz_shadow.cpp`.
 - Terrain shadow LOD: `kDepthTolerance`, `kDepthRefreshFrames` (`rz_internal.h`).
-- Skirt bands `kSkirtBands`, sprite limits `kMaxSprites`.
+- Skirt bands `kSkirtBands`, sprite limits `kMaxSprites`, `kMaxMarkerSprites`.
